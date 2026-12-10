@@ -274,6 +274,8 @@ def _build_metadata(wb: Workbook, results: dict) -> None:
     r += 1
     ws.cell(row=r, column=2, value="• Score Coverage: Exige 12 de 12 indicadores. Los indicadores institucionales de publicación lenta (remesas, IMAE, banca, tasa activa, confianza del consumidor) permiten un relleno hacia adelante de hasta 2 meses sin marcar el mes como provisional, ya que este rezago es normal y esperado. El gasto turístico diario permite un relleno de hasta 6 meses, y cualquier mes que dependa de este relleno se marca estrictamente como 'is_provisional = True'.")
     r += 1
+    ws.cell(row=r, column=2, value="• Escala del Índice: 0 a 100; mientras más alto, más presión sobre la economía. Cada indicador aporta según su z-score en dirección de riesgo (-3 desviaciones o menos no aporta, en su promedio aporta la mitad de su peso, +3 o más aporta el peso completo). Por eso 50 es el punto neutro: todos los indicadores en su promedio móvil y ninguno cruzando un límite fijo, ya que un límite fijo hace que el indicador aporte su peso completo.")
+    r += 1
     ws.cell(row=r, column=2, value="• Z-Score Window: 36 meses móviles (60 meses para IPC y Tasa de Cambio). Exige un mínimo de 12 meses históricos.")
     r += 1
     ws.cell(row=r, column=2, value="• Alert Thresholds: Flag de VIGILANCIA en |z| > 0.75 y ESTRÉS en |z| > 1.5 en dirección de riesgo económico.")
