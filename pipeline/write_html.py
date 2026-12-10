@@ -3,8 +3,9 @@ DR Economic Intelligence - Weekly HTML Report Generator
 Produces a professional Spanish-language website from pipeline results.
 Output: docs/index.html (served by GitHub Pages)
 
-Design: Dominican flag palette (white/black + DR blue #002D62 / DR red #CE1126)
-Typography: IBM Plex Sans + IBM Plex Mono
+Design: a "lab results" report sheet, navy on white, with a dark theme
+Typography: Reckless (headings) + Haffer (everything else), served from docs/fonts/
+Styles and interactions live in pipeline/templates/ and are inlined into the page.
 Audience: La Sociedad management (non-technical)
 Language: Spanish throughout
 
@@ -29,16 +30,14 @@ from pipeline.build_vulnerability import (
     MODERATE_STRESS_THRESHOLD,
     classify_indicator,
     gas_mom_for,
+    LEVEL_THRESHOLDS,
+    GAS_MOM_THRESHOLD_DOP,
 )
 
-# ── Hero lockup ──────────────────────────────────────────────
-# "La Sociedad" wordmark served as vector (crisp at any resolution); the
-# "DR Economic Intelligence" tagline is set in our own Reckless webfont below
-# it. The looping chart-line video sits behind the lockup as a banner.
-HERO_LOGO_SVG_SRC = "https://cdn.prod.website-files.com/66019da45405261eac2c08e8/660d5dbe7af23fb39d85e2ec_horizontal-logo-berlinblue.svg"
-HERO_LOGO_SVG_DARK_SRC = "https://cdn.prod.website-files.com/66019da45405261eac2c08e8/660d5dbe86ab1c9e49509a32_horizontal-logo-marfil.svg"
+# ── Page assets ──────────────────────────────────────────────
 HERO_VIDEO_SRC = "assets/hero-bg.mp4"
 HERO_VIDEO_DARK_SRC = "assets/hero_bg_dark.mp4"
+TEMPLATE_DIR = Path(__file__).parent / "templates"
 
 # ── Spanish content ────────────────────────────────────────────────────────────
 
@@ -359,8 +358,35 @@ def get_sparkline_data(df, col, n=24):
     return json.dumps([round(v, 2) for v in vals])
 
 
+def _sparkline(df, col: str, label: str, n: int = 24) -> str:
+    """Inline SVG trend line, so it also shows in print and without JavaScript."""
+    values = json.loads(get_sparkline_data(df, col, n))
+    if not values:
+        return ""
+    low, high = min(values), max(values)
+    points = []
+    for i, v in enumerate(values):
+        x = 2 + i * 126 / max(1, len(values) - 1)
+        y = 15 if high == low else 27 - (v - low) * 24 / (high - low)
+        points.append((f"{x:.1f}", f"{y:.1f}"))
+    path = " ".join(f"{x},{y}" for x, y in points)
+    last_x, last_y = points[-1]
+    return (f'<svg class="spark" viewBox="0 0 130 30" role="img" aria-label="Tendencia de {label}">'
+            f'<polyline points="{path}"/><circle cx="{last_x}" cy="{last_y}" r="2.6"/></svg>')
+
+
+def _context_line(label: str, value: str, spark: str = "") -> str:
+    return f'<div class="line"><span>{label}</span><span class="val">{value}</span>{spark}</div>'
+
+
+def _context_group(title: str, lines: list, stats: list, desc: str) -> str:
+    stat_html = "".join(f"<span>{name}</span><b>{value}</b>" for name, value in stats)
+    return (f'<div class="group"><h3>{title}</h3><div>{"".join(lines)}</div>'
+            f'<details><summary>Ver detalle</summary><div class="stats">{stat_html}</div><p>{desc}</p></details></div>')
+
+
 def build_context_cards(results: dict) -> str:
-    cards = []
+    groups = []
     gas            = results.get("gas", pd.DataFrame())
     tourism_spend  = results.get("tourism_spend", pd.DataFrame())
     tourism_fiscal = results.get("tourism_fiscal", pd.DataFrame())
@@ -372,34 +398,17 @@ def build_context_cards(results: dict) -> str:
         if not recent_gas.empty:
             val_prem   = recent_gas["gas_premium_dop"].iloc[-1]
             val_reg    = recent_gas["gas_regular_dop"].iloc[-1]
-            spark_prem = get_sparkline_data(gas, "gas_premium_dop")
-            spark_reg  = get_sparkline_data(gas, "gas_regular_dop")
             prem_delta = val_prem - recent_gas["gas_premium_dop"].iloc[-2] if len(recent_gas) >= 2 else 0
             reg_delta  = val_reg  - recent_gas["gas_regular_dop"].iloc[-2]  if len(recent_gas) >= 2 else 0
             prem_12m   = recent_gas["gas_premium_dop"].tail(12).mean()
-            cards.append(f"""
-            <div class="context-card interactive-card" data-group="context-group" onclick="toggleAccordion(this)">
-                <div class="card-header">
-                    <span class="card-label">Precios Combustibles (DOP)</span>
-                    <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
-                </div>
-                <div class="context-item">
-                    <div class="ci-info"><span class="ci-label">Gasolina Premium</span><span class="ci-value">{val_prem:.1f}</span></div>
-                    <div class="ci-chart"><canvas class="sparkline" data-chart='{spark_prem}'></canvas></div>
-                </div>
-                <div class="context-item">
-                    <div class="ci-info"><span class="ci-label">Gasolina Regular</span><span class="ci-value">{val_reg:.1f}</span></div>
-                    <div class="ci-chart"><canvas class="sparkline" data-chart='{spark_reg}'></canvas></div>
-                </div>
-                <div class="accordion-content">
-                    <div class="context-stats">
-                        <div class="context-row"><span>Var. mes anterior (Premium):</span> <strong>{prem_delta:+.1f} DOP</strong></div>
-                        <div class="context-row"><span>Var. mes anterior (Regular):</span> <strong>{reg_delta:+.1f} DOP</strong></div>
-                        <div class="context-row"><span>Promedio 12 meses (Premium):</span> <strong>{prem_12m:.1f} DOP</strong></div>
-                    </div>
-                    <div class="card-desc context-desc">Precios de referencia fijados por el MICM. Impactan directamente los costos de transporte y logística, incidiendo transversalmente en los precios de la canasta básica y la inflación general.</div>
-                </div>
-            </div>""")
+            groups.append(_context_group(
+                "Precios Combustibles (DOP)",
+                [_context_line("Gasolina Premium", f"{val_prem:.1f}", _sparkline(gas, "gas_premium_dop", "Gasolina Premium")),
+                 _context_line("Gasolina Regular", f"{val_reg:.1f}", _sparkline(gas, "gas_regular_dop", "Gasolina Regular"))],
+                [("Var. mes anterior (Premium)", f"{prem_delta:+.1f} DOP"),
+                 ("Var. mes anterior (Regular)", f"{reg_delta:+.1f} DOP"),
+                 ("Promedio 12 meses (Premium)", f"{prem_12m:.1f} DOP")],
+                "Precios de referencia fijados por el MICM. Impactan directamente los costos de transporte y logística, incidiendo transversalmente en los precios de la canasta básica y la inflación general."))
 
     # 2. Deuda Pública
     if not debt.empty:
@@ -409,66 +418,36 @@ def build_context_cards(results: dict) -> str:
             val_ext     = recent_debt["debt_external_usd_mm"].iloc[-1]
             val_int     = recent_debt["debt_internal_usd_mm"].iloc[-1]
             val_pct_gdp = recent_debt["debt_total_pct_gdp"].iloc[-1] * 100
-            spark_total = get_sparkline_data(debt, "debt_total_usd_mm", n=20)
-            spark_ext   = get_sparkline_data(debt, "debt_external_usd_mm", n=20)
-            cards.append(f"""
-            <div class="context-card interactive-card" data-group="context-group" onclick="toggleAccordion(this)">
-                <div class="card-header">
-                    <span class="card-label">Deuda Pública Consolidada</span>
-                    <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
-                </div>
-                <div class="context-item">
-                    <div class="ci-info"><span class="ci-label">Total (USD mm)</span><span class="ci-value">${val_total:,.0f}M</span></div>
-                    <div class="ci-chart"><canvas class="sparkline" data-chart='{spark_total}'></canvas></div>
-                </div>
-                <div class="context-item">
-                    <div class="ci-info"><span class="ci-label">Deuda Externa (USD mm)</span><span class="ci-value">${val_ext:,.0f}M</span></div>
-                    <div class="ci-chart"><canvas class="sparkline" data-chart='{spark_ext}'></canvas></div>
-                </div>
-                <div class="accordion-content">
-                    <div class="context-stats">
-                        <div class="context-row"><span>Deuda Interna Neta:</span> <strong>${val_int:,.0f}M</strong></div>
-                        <div class="context-row"><span>Como % del PIB:</span> <strong>{val_pct_gdp:.1f}%</strong></div>
-                    </div>
-                    <div class="card-desc context-desc">Deuda consolidada del sector público dominicano. La deuda externa representa el principal componente y genera exposición al riesgo cambiario. Fuente: BCRD (trimestral).</div>
-                </div>
-            </div>""")
+            groups.append(_context_group(
+                "Deuda Pública Consolidada",
+                [_context_line("Total (USD mm)", f"${val_total:,.0f}M", _sparkline(debt, "debt_total_usd_mm", "deuda total", n=20)),
+                 _context_line("Deuda Externa (USD mm)", f"${val_ext:,.0f}M", _sparkline(debt, "debt_external_usd_mm", "deuda externa", n=20))],
+                [("Deuda Interna Neta", f"${val_int:,.0f}M"), ("Como % del PIB", f"{val_pct_gdp:.1f}%")],
+                "Deuda consolidada del sector público dominicano. La deuda externa representa el principal componente y genera exposición al riesgo cambiario. Fuente: BCRD (trimestral)."))
 
-    # 3. Turismo
+    # 3. Turismo. No trend lines: these lines showed no movement.
     if not tourism_spend.empty or not tourism_fiscal.empty:
-        items = []
-        stats_items = []
+        lines, stats = [], []
         if not tourism_spend.empty:
             recent_spend = tourism_spend.dropna(subset=["tourism_daily_spend_usd"]).tail(13)
             if not recent_spend.empty:
                 val_spend   = recent_spend["tourism_daily_spend_usd"].iloc[-1]
-                spark_spend = get_sparkline_data(tourism_spend, "tourism_daily_spend_usd", n=12)
                 spend_delta = val_spend - recent_spend["tourism_daily_spend_usd"].iloc[-2] if len(recent_spend) >= 2 else 0
-                items.append(f"""<div class="context-item"><div class="ci-info"><span class="ci-label">Gasto Diario Promedio</span><span class="ci-value">${val_spend:.1f} USD</span></div><div class="ci-chart"><canvas class="sparkline" data-chart='{spark_spend}'></canvas></div></div>""")
-                stats_items.append(f"""<div class="context-row"><span>Var. periodo anterior (Gasto USD):</span> <strong>{spend_delta:+.1f} USD</strong></div>""")
+                lines.append(_context_line("Gasto Diario Promedio", f"${val_spend:.1f} USD"))
+                stats.append(("Var. periodo anterior (Gasto USD)", f"{spend_delta:+.1f} USD"))
         if not tourism_fiscal.empty:
             recent_fisc = tourism_fiscal.dropna(subset=["tourism_fiscal_rdm"]).tail(13)
             if not recent_fisc.empty:
-                val_fisc   = recent_fisc["tourism_fiscal_rdm"].iloc[-1]
-                spark_fisc = get_sparkline_data(tourism_fiscal, "tourism_fiscal_rdm", n=24)
-                fisc_12m   = recent_fisc["tourism_fiscal_rdm"].tail(12).mean()
-                items.append(f"""<div class="context-item"><div class="ci-info"><span class="ci-label">Recaudación Fiscal</span><span class="ci-value">DOP {val_fisc:,.0f}M</span></div><div class="ci-chart"><canvas class="sparkline" data-chart='{spark_fisc}'></canvas></div></div>""")
-                stats_items.append(f"""<div class="context-row"><span>Promedio 12 meses (Recaudación):</span> <strong>DOP {fisc_12m:,.0f}M</strong></div>""")
-        if items:
-            cards.append(f"""
-            <div class="context-card interactive-card" data-group="context-group" onclick="toggleAccordion(this)">
-                <div class="card-header">
-                    <span class="card-label">Sector Turismo</span>
-                    <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
-                </div>
-                {"".join(items)}
-                <div class="accordion-content">
-                    <div class="context-stats">{"".join(stats_items)}</div>
-                    <div class="card-desc context-desc">El turismo es una de las principales fuentes de divisas de la República Dominicana. Su dinamismo estabiliza el tipo de cambio, aporta liquidez al sistema financiero nacional e impulsa industrias conectadas.</div>
-                </div>
-            </div>""")
+                val_fisc = recent_fisc["tourism_fiscal_rdm"].iloc[-1]
+                fisc_12m = recent_fisc["tourism_fiscal_rdm"].tail(12).mean()
+                lines.append(_context_line("Recaudación Fiscal", f"DOP {val_fisc:,.0f}M"))
+                stats.append(("Promedio 12 meses (Recaudación)", f"DOP {fisc_12m:,.0f}M"))
+        if lines:
+            groups.append(_context_group(
+                "Sector Turismo", lines, stats,
+                "El turismo es una de las principales fuentes de divisas de la República Dominicana. Su dinamismo estabiliza el tipo de cambio, aporta liquidez al sistema financiero nacional e impulsa industrias conectadas."))
 
-    return "\n".join(cards)
+    return "\n".join(groups)
 
 
 # ── Indicator classification & cards ────────────────────────────────────────────
@@ -509,8 +488,26 @@ def count_indicator_statuses(scored: pd.DataFrame, score_date=None):
     return stress, watch, normal
 
 
+def alert_sentence(col: str, value: float, zscore: float, classification: dict, mom=None) -> str:
+    """Why an indicator is flagged. Uses the real comparison window (see
+    compute_zscores) and names the fixed limit when that is what triggered."""
+    years = "5 años" if col in ("ipc_yoy_pct", "dop_usd") else "3 años"
+    direction = "por encima" if zscore > 0 else "por debajo"
+    text = (f"{abs(zscore):.1f} desviaciones estándar {direction} de su promedio de {years} "
+            f"(valor actual: {value:.2f})")
+    if not classification["force_level"]:
+        return text
+    if col in LEVEL_THRESHOLDS:
+        rule = LEVEL_THRESHOLDS[col]
+        side = "más" if rule["direction"] == "over" else "menos"
+        return f"{text}. En alerta por límite fijo: {rule['threshold']:g} o {side}."
+    return (f"{text}. En alerta por límite fijo: cambió {mom:+.1f} DOP en un mes "
+            f"(límite: {GAS_MOM_THRESHOLD_DOP:g} DOP).")
+
+
 def build_indicator_cards(scored: pd.DataFrame, score_date=None) -> str:
-    cards = []
+    """Table rows for the indicator panel: flagged first, then by weight."""
+    rows = []
     for col, (weight, direction) in VULNERABILITY_COMPONENTS.items():
         zscore_col = f"{col}_zscore"
         if col not in scored.columns: continue
@@ -527,66 +524,41 @@ def build_indicator_cards(scored: pd.DataFrame, score_date=None) -> str:
         mom = gas_mom_for(scored, as_of) if col == "gas_premium_dop" else None
         classification = classify_indicator(col, value, zscore, mom_delta=mom)
         is_stress, is_watch = classification["is_stress"], classification["is_watch"]
-        if is_stress:   status_label, status_class, data_status = "ALERTA",    "status-stress", "stress"
-        elif is_watch:  status_label, status_class, data_status = "VIGILANCIA","status-watch",  "watch"
-        else:           status_label, status_class, data_status = "NORMAL",    "status-normal", "normal"
+        if is_stress:   status_label, data_status = "ALERTA",     "stress"
+        elif is_watch:  status_label, data_status = "VIGILANCIA", "watch"
+        else:           status_label, data_status = "NORMAL",     "normal"
         if col in ["remesas_usd_mm", "reserves_usd_mm"]: value_str = f"USD {value:,.0f}M"
         elif col == "dop_usd": value_str = f"{value:.2f}"
         elif col in ["ipc_yoy_pct","sb_morosidad_pct","sb_solvencia_pct","UNRATE"]: value_str = f"{value:.2f}%"
         elif col == "UMCSENT": value_str = f"{value:.1f}"
         else: value_str = f"{value:.2f}"
-        bar_pct   = classification["contribution"] * 100
-        bar_color = "var(--red)" if is_stress else ("var(--blue)" if is_watch else "var(--gray-400)")
+        position = classification["contribution"] * 100
         col_history = scored.loc[:as_of, col].dropna().tail(3)
-        if len(col_history) >= 2:
-            delta = col_history.iloc[-1] - col_history.iloc[-2]
-            if direction == "positive": arrow, arrow_class = ("&#8593;","arrow-bad") if delta > 0 else ("&#8595;","arrow-good")
-            else:                       arrow, arrow_class = ("&#8593;","arrow-good") if delta > 0 else ("&#8595;","arrow-bad")
+        if len(col_history) < 2:
+            move = '<span class="move">Sin dato previo</span>'
         else:
-            arrow, arrow_class = "&#8211;", ""
-        cards.append(f"""
-        <div class="indicator-card interactive-card {'card-stress' if is_stress else ''}" data-status="{data_status}" onclick="toggleAccordion(this)">
-            <div class="card-header">
-                <span class="card-label">{es_label}</span>
-                <div class="card-header-meta">
-                    <span class="status-badge {status_class}">{status_label}</span>
-                    <span class="dropdown-arrow" aria-hidden="true">&#9660;</span>
-                </div>
-            </div>
-            <div class="card-value">
-                <span class="value-number">{value_str}</span>
-                <span class="value-arrow {arrow_class}">{arrow}</span>
-            </div>
-            <div class="zscore-bar-container"><span class="zscore-tick" aria-hidden="true"></span><div class="zscore-bar" style="width:{bar_pct:.1f}%;background:{bar_color};"></div></div>
-            <div class="card-stats"><span>Z-score: {zscore:+.2f}</span><span>Peso: {weight*100:.0f}%</span></div>
-            <div class="accordion-content">
-                <div class="card-desc">{es_desc}</div>
-            </div>
-        </div>""")
-    return "\n".join(cards)
-
-
-# ── Alert items ────────────────────────────────────────────────────────────────
-
-def build_alert_items(alerts: pd.DataFrame) -> str:
-    if alerts.empty:
-        return '''<div class="no-alerts"><span class="no-alerts-icon">&#10003;</span>Ningún indicador supera el umbral de alerta esta semana.</div>'''
-    items = []
-    for _, alert in alerts.iterrows():
-        col   = alert["indicator"]
-        label = INDICATOR_DESCRIPTIONS_ES.get(col, (alert.get("label", col), ""))[0]
-        is_stress, z, val = alert["is_stress"], alert["zscore"], alert["value"]
-        direction_word = "por encima" if z > 0 else "por debajo"
-        alert_class, alert_tag = ("alert-stress","ALERTA") if is_stress else ("alert-watch","VIGILANCIA")
-        items.append(f"""
-        <div class="alert-item {alert_class}">
-            <div class="alert-tag">{alert_tag}</div>
-            <div class="alert-content">
-                <strong>{label}</strong>
-                <span class="alert-text">{abs(z):.1f} desviaciones estándar {direction_word} de su promedio histórico (valor actual: {val:.2f})</span>
-            </div>
-        </div>""")
-    return "\n".join(items)
+            delta = col_history.iloc[-1] - col_history.iloc[-2]
+            if delta == 0:
+                move = '<span class="move">&#8211; sin cambio</span>'
+            else:
+                favorable = (delta > 0) == (direction == "negative")
+                move = (f'<span class="move {"good" if favorable else "bad"}">{"&#8593;" if delta > 0 else "&#8595;"} '
+                        f'{"favorable" if favorable else "desfavorable"}</span>')
+        why = (f'<span class="why">{alert_sentence(col, value, zscore, classification, mom)}</span>'
+               if is_stress or is_watch else "")
+        rank = 0 if is_stress else (1 if is_watch else 2)
+        rows.append((rank, -weight, f"""
+        <tr class="row indicator-card {data_status}" data-status="{data_status}">
+            <td class="name"><button type="button" aria-expanded="false" aria-controls="d-{col}">{es_label}</button>{why}</td>
+            <td class="num val">{value_str}</td>
+            <td>{move}</td>
+            <td class="flagcell"><span class="flag {data_status}">{status_label}</span></td>
+            <td class="stripcell"><div class="strip" role="img" aria-label="Posición {position:.0f} de 100 en presión"><span class="pos" style="width:{position:.1f}%"></span></div></td>
+            <td class="num z">{zscore:+.2f}</td>
+            <td class="num w">{weight*100:.0f}%</td>
+        </tr>
+        <tr class="detail" id="d-{col}" hidden><td colspan="7"><p>{es_desc}</p></td></tr>"""))
+    return "\n".join(html for _, _, html in sorted(rows, key=lambda r: (r[0], r[1])))
 
 
 # ── Full HTML ──────────────────────────────────────────────────────────────────
@@ -595,7 +567,6 @@ def build_html(results: dict) -> str:
     scored          = results.get("scored", pd.DataFrame())
     confirmed_score = results.get("current_score", 0) or 0
     confirmed_date  = results.get("score_date")
-    alerts          = results.get("alerts", pd.DataFrame())
 
     # The hero shows the current in-progress calendar month (averaged from
     # this month's weekly pipeline runs) when one is available, falling
@@ -636,1437 +607,260 @@ def build_html(results: dict) -> str:
             delta = score - score_history.iloc[-2]
 
     if delta is None:
-        trend_arrow, trend_class, trend_text = "", "trend-neutral", "Dato base"
-    elif delta > 0.05:    trend_arrow, trend_class, trend_text = "&#8593;", "trend-bad",     f"+{delta:.1f} pts {compare_label}"
-    elif delta < -0.05:   trend_arrow, trend_class, trend_text = "&#8595;", "trend-good",    f"{delta:.1f} pts {compare_label}"
-    else:                 trend_arrow, trend_class, trend_text = "&#8211;","trend-neutral",  f"Sin cambios {compare_label}"
+        trend_class, trend_text = "trend-neutral", "Dato base"
+    elif delta > 0.05:
+        trend_class, trend_text = "trend-bad", f"+{delta:.1f} pts {compare_label}"
+    elif delta < -0.05:
+        trend_class, trend_text = "trend-good", f"{delta:.1f} pts {compare_label}"
+    else:
+        trend_class, trend_text = "trend-neutral", f"Sin cambios {compare_label}"
 
     is_provisional = False
     if current_estimate is None and score_date is not None and "is_provisional" in scored.columns and score_date in scored.index:
         is_provisional = bool(scored.loc[score_date, "is_provisional"])
 
-    status_key   = "HIGH" if score >= HIGH_STRESS_THRESHOLD else ("MODERATE" if score >= MODERATE_STRESS_THRESHOLD else "LOW")
-    status_label, status_desc = STATUS_TEXT_ES[status_key]
-    status_key_lower = status_key.lower()
-    hs_status_short = {"HIGH": "Alerta", "MODERATE": "Moderado", "LOW": "Normal"}[status_key]
-    score_color  = "#CE1126" if status_key == "HIGH" else "#002D62" if status_key == "MODERATE" else "#1A1A1A"
-    date_str     = f"{MONTHS_ES[score_date.month].capitalize()} de {score_date.year}" if score_date else ""
-    run_date     = datetime.now().strftime("%d/%m/%Y a las %H:%M")
-    meter_pos    = max(0.0, min(100.0, float(score)))
+    status_key = "HIGH" if score >= HIGH_STRESS_THRESHOLD else ("MODERATE" if score >= MODERATE_STRESS_THRESHOLD else "LOW")
+    status_desc = STATUS_TEXT_ES[status_key][1]
+    status_name = {"HIGH": "Estrés alto", "MODERATE": "Estrés moderado", "LOW": "Condiciones normales"}[status_key]
+    status_short = {"HIGH": "Alerta", "MODERATE": "Moderado", "LOW": "Normal"}[status_key]
+    date_str = f"{MONTHS_ES[score_date.month].capitalize()} de {score_date.year}" if score_date else ""
+    week_label = f" &middot; Semana {week_of_month}" if week_of_month else ""
+    pin = max(0.0, min(100.0, float(score)))
 
-    week_label_html = f" &middot; Semana {week_of_month}" if week_of_month else ""
-    # Editorial hero meta-row: trend, current period (with provisional pill
-    # when tourism is forward-filled), and -- only when the headline is a
-    # current-month estimate -- the last fully confirmed month. Joined by
-    # thin dividers.
-    _meta_items = [
-        f'<span class="editorial-meta-item editorial-meta-trend {trend_class}">{trend_arrow}&nbsp;{trend_text}</span>',
-    ]
-    _prov_pill = "<span class='provisional-pill'>Avance Estimado</span>" if is_provisional else ""
-    _meta_items.append(f'<span class="editorial-meta-item">{date_str}{week_label_html}{_prov_pill}</span>')
-    if current_estimate is not None and confirmed_date is not None:
-        confirmed_date_str = f"{MONTHS_ES[confirmed_date.month].capitalize()} de {confirmed_date.year}"
-        _meta_items.append(
-            f'<span class="editorial-meta-item">Confirmado {confirmed_date_str} '
-            f'&middot; {confirmed_score:.1f}/100</span>'
-        )
-    editorial_meta_html = '<span class="editorial-meta-divider"></span>'.join(_meta_items)
-
-    # Disclosure notes below the score block. The tourism-provisional caveat
-    # and the current-month estimate methodology line are preserved verbatim
-    # from the prior hero so the "Avance Estimado" disclosure is never dropped.
-    _notes = []
-    if is_provisional:
-        _notes.append(
-            "<div class='editorial-estimate-note'>* Gasto turístico proyectado. "
-            "Se actualizará al publicarse el dato oficial del BCRD.</div>"
-        )
-    if current_estimate is not None:
-        _notes.append(
-            '<div class="editorial-estimate-note">Estimación del mes en curso &mdash; '
-            'promedio de las lecturas semanales registradas.</div>'
-        )
-    editorial_notes_html = "\n            ".join(_notes)
+    confirmed_str = (f"{MONTHS_ES[confirmed_date.month].capitalize()} de {confirmed_date.year}"
+                     if confirmed_date is not None else "")
 
     briefing      = generate_briefing(results, scored)
-    chart_data    = build_chart_data(scored)
+    chart_data    = build_chart_data(scored).replace("<", "\\u003c")
     context_cards = build_context_cards(results)
-    cards         = build_indicator_cards(scored, score_date=confirmed_date)
-    alert_html    = build_alert_items(alerts)
+    rows          = build_indicator_cards(scored, score_date=confirmed_date)
 
     stress_n, watch_n, normal_n = count_indicator_statuses(scored, score_date=confirmed_date)
     total_n = stress_n + watch_n + normal_n
+    n_components = len(VULNERABILITY_COMPONENTS)
 
-    alert_count  = len(alerts) if alerts is not None and not alerts.empty else 0
+    # Headline sentence. A current-month estimate says so instead of quoting
+    # alert counts, which belong to the last confirmed month.
+    period = f"{date_str}{week_label}"
+    if is_provisional:
+        period += " &middot; Avance Estimado"
+    elif current_estimate is not None:
+        period += " &middot; Estimación"
+    if current_estimate is not None:
+        headline = f"{status_name} en {date_str.lower()}, según la estimación del mes en curso."
+    else:
+        words = ["ningún", "un", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce"]
+        noun = "indicador" if stress_n <= 1 else "indicadores"
+        headline = f"{status_name}, con {words[stress_n]} {noun} en alerta."
 
-    # Stress chip carries the alert emphasis (pulses red on hover) only when
-    # there are active stress alerts; otherwise it reads as a plain summary chip.
-    stress_chip_class = "chip chip-stress chip--hot" if stress_n > 0 else "chip chip-stress"
+    trend_html = f'<span class="trend {trend_class}">{trend_text}</span>'
+    if current_estimate is not None and confirmed_date is not None:
+        trend_html += f" &middot; Confirmado {confirmed_str} &middot; {confirmed_score:.1f}/100"
 
-    context_section_html = ""
+    # The "Avance Estimado" and current-month disclosures are never dropped.
+    notes = []
+    if is_provisional:
+        notes.append('<p class="note">* Gasto turístico proyectado. Se actualizará al publicarse el dato oficial del BCRD.</p>')
+    if current_estimate is not None:
+        notes.append('<p class="note">Estimación del mes en curso &mdash; promedio de las lecturas semanales registradas.</p>')
+
+    table_when = f"Cifras de {confirmed_str.lower()}"
+    if current_estimate is not None:
+        table_when += ", el último mes confirmado."
+    elif is_provisional:
+        table_when += ", Avance Estimado."
+    else:
+        table_when += "."
+
+    estimate_gap = (" La cifra del gráfico para el mes en curso puede diferir de la portada: "
+                    "la portada promedia las lecturas semanales." if current_estimate is not None else "")
+
+    hot = ' class="hot"' if stress_n else ""
+    tally = "".join(
+        f'<button type="button" data-jump="{key}"{css_class}><b>{n}</b> {label}</button>'
+        for key, css_class, n, label in (("stress", hot, stress_n, "en alerta"), ("watch", "", watch_n, "en vigilancia"),
+                                         ("normal", "", normal_n, "normales")))
+    filters = "".join(
+        f'<button type="button" data-filter="{key}" aria-pressed="{"true" if key == "all" else "false"}">{label} ({n})</button>'
+        for key, label, n in (("all", "Todos", total_n), ("stress", "Alerta", stress_n), ("watch", "Vigilancia", watch_n), ("normal", "Normal", normal_n)))
+
+    context_section = ""
     if context_cards:
-        context_section_html = f"""
-        <section id="contexto-macro">
-            <div class="container">
-                <div class="section-head"><h2 class="section-label">Contexto Macroeconómico</h2><span class="section-rule"></span></div>
-                <p class="section-intro">Indicadores de apoyo que enriquecen la lectura del índice sin formar parte de su cálculo. Toque cada tarjeta para ver el detalle.</p>
-                <div class="context-grid">{context_cards}</div>
-            </div>
-        </section>"""
+        context_section = f"""
+  <section class="sec" id="contexto">
+    <div class="sec-head"><div><h2>Contexto Macroeconómico</h2><p class="when">Indicadores de apoyo que enriquecen la lectura del índice sin formar parte de su cálculo.</p></div></div>
+    <div class="ctx">{context_cards}</div>
+  </section>"""
+    context_nav = '<a href="#contexto">Contexto</a>' if context_section else ""
 
-    context_nav = '<a href="#contexto-macro" class="nav-link">Contexto</a>' if context_section_html else ""
+    ipc_limit = LEVEL_THRESHOLDS["ipc_yoy_pct"]["threshold"]
+    dop_limit = LEVEL_THRESHOLDS["dop_usd"]["threshold"]
+    sentiment_limit = LEVEL_THRESHOLDS["UMCSENT"]["threshold"]
+
+    styles = (TEMPLATE_DIR / "dashboard.css").read_text(encoding="utf-8")
+    script = (TEMPLATE_DIR / "dashboard.js").read_text(encoding="utf-8")
 
     return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Informe semanal de vulnerabilidad económica de la República Dominicana — La Sociedad.">
-    <meta name="theme-color" content="#002D62">
-    <meta name="color-scheme" content="light"><link rel="icon" type="image/png" href="https://cdn.prod.website-files.com/66019da45405261eac2c08e8/660d5e71b70a59f15069d753_Favicon-berlinblue.png">
-    <title>Economic Intelligence &#8212; La Sociedad</title>
-    <meta property="og:type" content="website">
-    <meta property="og:site_name" content="La Sociedad">
-    <meta property="og:title" content="DR Economic Intelligence · Índice de Vulnerabilidad Económica">
-    <meta property="og:description" content="Informe semanal automatizado de vulnerabilidad económica de la República Dominicana a partir de fuentes oficiales: BCRD, SB y FRED.">
-    <meta property="og:url" content="https://economic-intelligence.lasociedad.com.do/">
-    <meta property="og:locale" content="es_DO">
-    <meta name="twitter:card" content="summary">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <style>
-        @font-face {{
-            font-family: 'Haffer';
-            src: url('fonts/Haffer-TRIAL-Regular.ttf') format('truetype');
-            font-weight: 400;
-            font-style: normal;
-            font-display: swap;
-        }}
-        @font-face {{
-            font-family: 'Haffer';
-            src: url('fonts/Haffer-TRIAL-Bold.otf') format('opentype');
-            font-weight: 700;
-            font-style: normal;
-            font-display: swap;
-        }}
-        @font-face {{
-            font-family: 'Reckless';
-            src: url('fonts/RecklessStandardXL-TRIAL-Regular.otf') format('opentype');
-            font-weight: 400;
-            font-style: normal;
-            font-display: swap;
-        }}
-        @font-face {{
-            font-family: 'Reckless';
-            src: url('fonts/RecklessStandardM-TRIAL-Bold.otf') format('opentype');
-            font-weight: 700;
-            font-style: normal;
-            font-display: swap;
-        }}
-    </style>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
-    <style>
-        *, *::before, *::after {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        :root {{
-            --blue: #002D62; --blue-deep: #013A7D; --red: #CE1126; --black: #0A0A0A; --white: #FFFFFF;
-            --gray-50: #F9F9F9; --gray-100: #F0F0F0; --gray-200: #E0E0E0; --gray-300: #D2D2D2;
-            --gray-400: #999999; --gray-600: #555555;
-            --blue-tint: #EEF2F8; --blue-soft: #CDD9EA; --red-tint: #FDF0F2; --green: #2E7D32;
-            --font-sans: 'Haffer', system-ui, sans-serif;
-            --font-display: 'Reckless', Georgia, serif;
-            --font-mono: 'IBM Plex Mono', monospace;
-            --maxw: 1140px; --radius: 14px; --radius-sm: 9px;
-            --border: 1px solid var(--gray-200);
-            --shadow-sm: 0 1px 2px rgba(10,10,10,.04), 0 2px 6px rgba(10,10,10,.05);
-            --shadow-md: 0 6px 18px rgba(10,10,10,.07), 0 2px 6px rgba(10,10,10,.05);
-            --shadow-lg: 0 16px 40px rgba(10,10,10,.12);
-            --ease: cubic-bezier(.4,0,.2,1);
-            --header-h: 64px;
-        }}
-        html {{ font-size: 16px; scroll-behavior: smooth; }}
-        body {{ font-family: var(--font-sans); background: var(--white); color: var(--black); line-height: 1.6; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }}
-        img, svg, canvas {{ max-width: 100%; }}
-        a {{ color: inherit; }}
-        ::selection {{ background: rgba(0,45,98,.14); }}
-        :focus-visible {{ outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }}
-
-        /* Top tricolor accent */
-        .top-accent {{ height: 4px; background: linear-gradient(90deg, var(--blue) 0 50%, var(--red) 50% 100%); }}
-
-        /* Custom scrollbar */
-        ::-webkit-scrollbar {{ width: 12px; height: 12px; }}
-        ::-webkit-scrollbar-track {{ background: var(--white); }}
-        ::-webkit-scrollbar-thumb {{ background: var(--gray-200); border-radius: 8px; border: 3px solid var(--white); }}
-        ::-webkit-scrollbar-thumb:hover {{ background: var(--gray-400); }}
-
-        /* Motion + accordions */
-        .fade-in-section {{ opacity: 0; transform: translateY(18px); transition: opacity .7s var(--ease), transform .7s var(--ease); }}
-        .fade-in-section.is-visible {{ opacity: 1; transform: none; }}
-        .accordion-content {{ max-height: 0; overflow: hidden; opacity: 0; transition: max-height .4s var(--ease), opacity .35s var(--ease); }}
-        .accordion-content.open {{ opacity: 1; }}
-        .dropdown-arrow {{ font-size: 10px; color: var(--gray-400); transition: transform .3s var(--ease); user-select: none; }}
-        .interactive-card {{ cursor: pointer; -webkit-tap-highlight-color: transparent; }}
-        .interactive-card.active .dropdown-arrow {{ transform: rotate(180deg); }}
-
-        /* Header */
-        .site-header {{ position: sticky; top: 0; z-index: 50; background: rgba(255,255,255,.85); backdrop-filter: saturate(180%) blur(12px); -webkit-backdrop-filter: saturate(180%) blur(12px); border-bottom: var(--border); }}
-        .header-inner {{ max-width: var(--maxw); margin: 0 auto; padding: 0 clamp(16px, 5vw, 40px); height: var(--header-h); display: flex; align-items: center; justify-content: space-between; gap: 16px; }}
-        .brand {{ display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--font-mono); font-size: 13px; letter-spacing: .02em; color: var(--black); white-space: nowrap; }}
-        .brand-mark {{ width: 16px; height: 16px; border-radius: 4px; background: linear-gradient(135deg, var(--blue) 0 50%, var(--red) 50% 100%); box-shadow: var(--shadow-sm); flex-shrink: 0; }}
-        .brand-text strong {{ color: var(--blue); font-weight: 600; }}
-        .header-nav {{ display: flex; gap: clamp(8px, 2.5vw, 40px); align-items: center; overflow-x: auto; scrollbar-width: none; position: relative; }}
-        .header-nav::-webkit-scrollbar {{ display: none; }}
-        .nav-cluster {{ display: flex; flex-direction: column; align-items: center; gap: 6px; position: relative; max-width: 100%; }}
-        .nav-labels {{ display: flex; align-items: center; gap: clamp(6px, 2vw, 24px); position: relative; z-index: 5; max-width: 100%; overflow-x: auto; scrollbar-width: none; }}
-        .nav-labels::-webkit-scrollbar {{ display: none; }}
-        .nav-metro {{ width: 100%; height: 14px; overflow: visible; pointer-events: none; }}
-        .nav-link {{ font-size: 14px; font-weight: 500; color: var(--gray-600); text-decoration: none; padding: 4px 14px; border-radius: 999px; white-space: nowrap; transition: color .2s var(--ease), background .25s var(--ease); position: relative; z-index: 10; background: transparent; text-shadow: 0 0 6px rgba(255,255,255,.35); }}
-        .nav-link:hover {{ color: var(--blue); background: transparent; }}
-        .nav-link.active {{ color: var(--white); background: transparent; }}
-        .nav-link.active::before {{ content: ''; position: absolute; inset: 0; border-radius: 999px; background: var(--blue); z-index: -1; }}
-        .header-inner--centered {{ justify-content: center; }}
-        .nav-link--source {{ color: var(--gray-400); font-size: 13px; }}
-        .nav-link--source:hover {{ color: var(--blue); background: var(--blue-tint); }}
-        .nav-link--clima {{ font-weight: 600; position: relative; padding: 4px 16px; border-radius: 999px; background: transparent; border: 1px solid var(--gray-200); color: var(--gray-600); overflow: hidden; }}
-        .nav-link--clima svg {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; }}
-        .nav-link--clima:hover {{ color: var(--black) !important; border-color: transparent; }}
-        .nav-link--clima #climaRect {{ stroke: #0373fc; stroke-width: 2; stroke-linecap: round; }}
-        .nav-link--clima.active {{ border-color: transparent; }}
-        .nav-link--clima.active::before {{ background: #0373fc; }}
-        .clima-teaser {{ display: flex; align-items: center; justify-content: space-between; gap: 32px; padding: 40px 48px; border: var(--border); border-radius: var(--radius); background: var(--white); box-shadow: var(--shadow-sm); text-decoration: none; color: inherit; transition: box-shadow .25s var(--ease), transform .25s var(--ease); }}
-        .clima-teaser:hover {{ box-shadow: var(--shadow-lg); transform: translateY(-3px); outline: 2px solid #0373fc; }}
-        .clima-teaser:hover .clima-arrow {{ background: #0373fc; }}
-        .clima-teaser-left {{ flex: 1; }}
-        .clima-teaser-tag {{ font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; background: #0373fc; -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; margin-bottom: 10px; }}
-        .clima-teaser-title {{ font-family: var(--font-display); font-size: 26px; font-weight: 700; color: var(--black); margin-bottom: 10px; line-height: 1.2; }}
-        .clima-teaser-desc {{ font-size: 15px; color: var(--gray-600); line-height: 1.7; max-width: 580px; }}
-        .clima-teaser-meta {{ font-family: var(--font-mono); font-size: 11px; color: var(--gray-400); margin-top: 14px; }}
-        .clima-arrow {{ width: 52px; height: 52px; border-radius: 50%; background: #0373fc; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform .25s var(--ease), box-shadow .25s var(--ease); }}
-        .clima-arrow::after {{ content: ''; display: block; width: 12px; height: 12px; border-top: 2.5px solid #fff; border-right: 2.5px solid #fff; transform: rotate(45deg) translate(-2px, 2px); }}
-
-        /* Layout */
-        .container {{ max-width: var(--maxw); margin: 0 auto; padding: 0 clamp(16px, 5vw, 40px); }}
-        main > section {{ padding: clamp(40px, 7vw, 72px) 0; border-bottom: var(--border); }}
-        main > section:last-child {{ border-bottom: none; }}
-        /* Header-aware anchor offset: 16px left section titles hidden under the 64px sticky header */
-        section[id] {{ scroll-margin-top: calc(var(--header-h) + 12px); }}
-        .section-head {{ display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }}
-        .section-label {{ font-family: var(--font-display); font-size: clamp(17px, 3.5vw, 20px); font-weight: 700; color: var(--black); letter-spacing: -.01em; position: relative; padding-left: 14px; }}
-        .section-label::before {{ content: ''; position: absolute; left: 0; top: .14em; bottom: .14em; width: 4px; border-radius: 2px; background: var(--blue); }}
-        .section-rule {{ flex: 1; height: 1px; background: linear-gradient(90deg, var(--gray-200), transparent); }}
-        .section-intro {{ font-size: 15px; color: var(--gray-600); max-width: 760px; margin-bottom: 30px; line-height: 1.7; }}
-
-        /* Hero */
-        .hero {{ padding: 0; border-bottom: none; }}
-
-        /* Video banner */
-        .hero-banner {{ position: relative; width: 100%; overflow: hidden; background: var(--white); }}
-        .hero-video-wrap {{ position: absolute; inset: 0; -webkit-mask-image: linear-gradient(to top, transparent, black 28%); mask-image: linear-gradient(to top, transparent, black 28%); }}
-        .hero-video {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }}
-        .hero-video--dark {{ display: none; }}
-        [data-theme="dark"] .hero-video--light {{ display: none; }}
-        [data-theme="dark"] .hero-video--dark {{ display: block; }}
-        .hero-video-overlay {{ position: absolute; inset: 0; background: rgba(255,255,255,0.54); pointer-events: none; }}
-        .hero-banner-inner {{ position: relative; z-index: 1; max-width: var(--maxw); margin: 0 auto; padding: clamp(20px, 3vw, 36px) clamp(16px, 5vw, 40px); display: flex; justify-content: center; }}
-
-        /* Logo lockup inside banner */
-        .hero-lockup {{ display: block; max-width: clamp(340px, 48vw, 560px); width: 100%; }}
-        /* Logo is a monochrome (#112130) vector served as a CSS mask so its color
-           is controllable per theme; aspect-ratio matches the SVG viewBox (257x41)
-           to keep the same box the <img> occupied (no layout shift). */
-        .hero-lockup-svg {{ display: block; width: 100%; aspect-ratio: 257 / 41; background-color: #112130; -webkit-mask: url("{HERO_LOGO_SVG_SRC}") center / contain no-repeat; mask: url("{HERO_LOGO_SVG_SRC}") center / contain no-repeat; }}
-        .hero-lockup-tagline {{ font-family: var(--font-display); line-height: 1.05; letter-spacing: -0.02em; margin-top: 3px; font-size: clamp(20px, 4.4vw, 34px); text-align: center; }}
-        .hero-lockup-dr {{ color: var(--black); font-weight: 400; }}
-        .hero-lockup-ei {{ color: var(--blue); font-weight: 700; }}
-
-        /* Editorial hero content */
-        .hero-editorial {{ padding: clamp(28px, 4vw, 44px) clamp(16px, 5vw, 40px) clamp(40px, 7vw, 72px); border-bottom: var(--border); }}
-        .editorial-topbar {{ display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }}
-        .editorial-index-label {{ font-family: var(--font-mono); font-size: 11px; letter-spacing: .14em; color: var(--gray-600); text-transform: uppercase; }}
-        .editorial-status-badge {{ display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: {score_color}; padding: 6px 14px; border-radius: 999px; border: 1.5px solid {score_color}; white-space: nowrap; }}
-        .editorial-status-badge::before {{ content: ''; width: 8px; height: 8px; border-radius: 50%; background: {score_color}; flex-shrink: 0; }}
-        .editorial-score-row {{ display: flex; align-items: baseline; margin-bottom: 10px; }}
-        .editorial-score-num {{ font-family: var(--font-mono); font-size: clamp(72px, 14vw, 116px); font-weight: 600; line-height: 1; color: {score_color}; letter-spacing: -5px; }}
-        .editorial-score-denom {{ font-family: var(--font-mono); font-size: clamp(22px, 4.5vw, 36px); color: var(--gray-400); letter-spacing: -1px; margin-left: 8px; padding-bottom: 10px; }}
-        .editorial-meta-row {{ display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin-bottom: 26px; }}
-        .editorial-meta-item {{ display: inline-flex; align-items: center; gap: 7px; font-family: var(--font-mono); font-size: 12.5px; color: var(--gray-600); }}
-        .editorial-meta-trend {{ font-weight: 600; }}
-        .editorial-meta-trend.trend-good {{ color: var(--green); }}
-        .editorial-meta-trend.trend-bad {{ color: var(--red); }}
-        .editorial-meta-trend.trend-neutral {{ color: var(--gray-400); }}
-        .editorial-meta-divider {{ width: 1px; height: 15px; background: var(--gray-200); flex-shrink: 0; }}
-        .provisional-pill {{ display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; background: rgba(206,17,38,0.10); color: var(--red); border: 1px solid rgba(206,17,38,0.25); margin-left: 8px; vertical-align: middle; white-space: nowrap; }}
-        .editorial-footer-bar {{ display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding-top: 20px; border-top: var(--border); margin-top: 6px; }}
-        .editorial-status-desc {{ font-size: 14px; color: var(--gray-600); line-height: 1.6; flex: 1; min-width: 180px; }}
-        .editorial-estimate-note {{ font-family: var(--font-mono); font-size: 10.5px; color: var(--gray-400); margin-top: 14px; }}
-
-        /* Score meter */
-        .score-meter {{ margin-top: 26px; }}
-        .meter-track {{ position: relative; height: 12px; border-radius: 999px; background: linear-gradient(90deg, var(--blue-soft) 0 {MODERATE_STRESS_THRESHOLD:.1f}%, var(--blue) {MODERATE_STRESS_THRESHOLD:.1f}% {HIGH_STRESS_THRESHOLD:.1f}%, var(--red) {HIGH_STRESS_THRESHOLD:.1f}% 100%); box-shadow: inset 0 1px 2px rgba(10,10,10,.14); }}
-        .meter-marker {{ position: absolute; top: 50%; width: 18px; height: 18px; transform: translate(-50%,-50%) rotate(45deg); background: {score_color}; border: 2px solid var(--white); box-shadow: var(--shadow-sm); }}
-        .meter-scale {{ position: relative; height: 16px; margin-top: 9px; font-family: var(--font-mono); font-size: 10px; color: var(--gray-400); }}
-        .meter-scale span {{ position: absolute; top: 0; transform: translateX(-50%); }}
-        .meter-scale span:first-child {{ transform: none; }}
-        .meter-scale span:last-child {{ transform: translateX(-100%); }}
-        /* The moderate/high threshold ticks sit close together (4.4 pts apart on a
-           0-100 scale); centering both on their position collides the labels, so
-           point them away from each other instead. */
-        .meter-scale span:nth-child(2) {{ transform: translateX(-100%); padding-right: 4px; }}
-        .meter-scale span:nth-child(3) {{ transform: translateX(0); padding-left: 4px; }}
-        .meter-caption {{ margin-top: 10px; display: flex; gap: 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--gray-600); }}
-        .zone-key {{ display: inline-flex; align-items: center; gap: 6px; }}
-        .zone-swatch {{ width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }}
-
-        /* Alert pulse (reused by the hot summary chip below) */
-        @keyframes alertPulse {{ 0%, 100% {{ background-color: var(--red-tint); border-color: var(--red); box-shadow: none; }} 50% {{ background-color: #ffd6d6; border-color: #ff0000; box-shadow: 0 0 14px rgba(206,17,38,0.55); }} }}
-
-        /* Summary chips */
-        .summary-chips {{ display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }}
-        .chip {{ display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; border: var(--border); background: var(--white); font-family: var(--font-mono); font-size: 12.5px; color: var(--black); cursor: pointer; transition: box-shadow .2s var(--ease), transform .2s var(--ease), border-color .2s var(--ease); }}
-        .chip:hover {{ box-shadow: var(--shadow-sm); transform: translateY(-1px); border-color: var(--gray-300); }}
-        .chip b {{ font-weight: 600; }}
-        .chip-dot {{ width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }}
-        .chip-stress .chip-dot {{ background: var(--red); }}
-        .chip-watch .chip-dot {{ background: var(--blue); }}
-        .chip-normal .chip-dot {{ background: var(--gray-400); }}
-
-        /* Briefing */
-        .briefing-text {{ font-size: clamp(16px, 2.4vw, 19px); line-height: 1.85; color: var(--black); max-width: 860px; }}
-        .briefing-text p {{ margin-bottom: 20px; }}
-        .briefing-text p:last-child {{ margin-bottom: 0; color: var(--gray-600); font-size: 15px; line-height: 1.7; padding-top: 18px; border-top: var(--border); }}
-        .briefing-text strong {{ color: var(--blue); font-weight: 600; }}
-
-        /* Cards shared */
-        .card-header {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
-        .card-label {{ font-size: 15px; font-weight: 600; color: var(--black); line-height: 1.3; }}
-        .card-desc {{ font-size: 13px; color: var(--gray-600); line-height: 1.65; }}
-
-        /* Context cards */
-        .context-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }}
-        .context-card {{ padding: 24px; border: var(--border); background: var(--white); border-radius: var(--radius); display: flex; flex-direction: column; box-shadow: var(--shadow-sm); transition: box-shadow .25s var(--ease), transform .25s var(--ease), border-color .25s var(--ease); }}
-        .context-card:hover {{ box-shadow: var(--shadow-md); transform: translateY(-3px); border-color: var(--gray-300); }}
-        .context-item {{ display: grid; grid-template-columns: 1fr 84px; gap: 16px; align-items: center; margin-top: 16px; padding-bottom: 14px; border-bottom: var(--border); }}
-        .context-item:last-of-type {{ border-bottom: none; padding-bottom: 0; }}
-        .ci-info {{ display: flex; flex-direction: column; }}
-        .ci-label {{ font-size: 12.5px; color: var(--gray-600); margin-bottom: 4px; }}
-        .ci-value {{ font-family: var(--font-mono); font-size: 18px; font-weight: 600; color: var(--black); }}
-        .ci-chart {{ height: 36px; width: 100%; position: relative; }}
-        .context-stats {{ margin-top: 16px; padding-top: 14px; border-top: var(--border); display: flex; flex-direction: column; gap: 7px; }}
-        .context-row {{ display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--gray-600); }}
-        .context-row strong {{ color: var(--black); font-weight: 600; }}
-        .context-desc {{ margin-top: 14px; }}
-
-        /* Alerts */
-        .alerts-list {{ display: flex; flex-direction: column; gap: 14px; }}
-        .alert-item {{ display: grid; grid-template-columns: 110px 1fr; gap: 20px; align-items: start; padding: 20px 24px; border: var(--border); border-radius: var(--radius); background: var(--white); box-shadow: var(--shadow-sm); }}
-        .alert-stress {{ border-left: 4px solid var(--red); background: var(--red-tint); }}
-        .alert-watch  {{ border-left: 4px solid var(--blue); background: var(--blue-tint); }}
-        .alert-tag {{ font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.1em; padding-top: 2px; }}
-        .alert-stress .alert-tag {{ color: var(--red); }} .alert-watch .alert-tag {{ color: var(--blue); }}
-        .alert-content {{ display: flex; flex-direction: column; gap: 6px; }}
-        .alert-content strong {{ font-size: 16px; font-weight: 600; }}
-        .alert-text {{ font-size: 14px; color: var(--gray-600); line-height: 1.6; }}
-        .no-alerts {{ display: flex; align-items: center; gap: 16px; padding: 22px 24px; background: var(--blue-tint); border: var(--border); border-left: 4px solid var(--green); border-radius: var(--radius); font-size: 15px; color: var(--gray-600); }}
-        .no-alerts-icon {{ font-size: 20px; color: var(--green); }}
-
-        /* Panel legend + filters */
-        .legend-intro {{ font-size: 13px; font-weight: 600; color: var(--gray-600); letter-spacing: .02em; margin-bottom: 14px; }}
-        .legend-dot {{ width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }}
-        .filter-bar {{ display: flex; gap: 10px; margin-bottom: 24px; flex-wrap: wrap; }}
-        .filter-chip {{ font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 8px 16px; border: var(--border); border-radius: 999px; background: var(--white); color: var(--gray-600); cursor: pointer; transition: all .2s var(--ease); }}
-        .filter-chip:hover {{ border-color: var(--blue); color: var(--blue); }}
-        .filter-chip.active {{ background: var(--blue); border-color: var(--blue); color: var(--white); }}
-
-        /* Indicator cards */
-        .cards-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }}
-        .indicator-card {{ padding: 26px; border: var(--border); background: var(--white); border-radius: var(--radius); box-shadow: var(--shadow-sm); position: relative; overflow: hidden; transition: box-shadow .25s var(--ease), transform .25s var(--ease), border-color .25s var(--ease); max-width: 460px; }}
-        .indicator-card::before {{ content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--gray-300); }}
-        .indicator-card[data-status="watch"]::before {{ background: var(--blue); }}
-        .indicator-card[data-status="stress"]::before {{ background: var(--red); }}
-        .indicator-card:hover {{ box-shadow: var(--shadow-md); transform: translateY(-3px); border-color: var(--gray-300); }}
-        .card-stress {{ border-color: var(--red); background: var(--red-tint); }}
-        .card-stress:hover {{ background: #fae8eb; }}
-        @keyframes redBlink {{ 0%, 100% {{ background-color: var(--red-tint); border-color: var(--red); }} 50% {{ background-color: #ffd6d6; border-color: #ff0000; box-shadow: 0 0 16px rgba(206,17,38,0.5); }} }}
-        .blink-alert {{ animation: redBlink .6s ease-in-out 2; }}
-        .indicator-card .card-header {{ align-items: flex-start; margin-bottom: 16px; }}
-        .card-header-meta {{ display: flex; align-items: center; gap: 8px; }}
-        .status-badge {{ font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; padding: 4px 9px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }}
-        .status-stress {{ background: var(--red); color: var(--white); }}
-        .status-watch  {{ background: var(--blue); color: var(--white); }}
-        .status-normal {{ background: var(--gray-100); color: var(--gray-600); }}
-        .card-value {{ display: flex; align-items: baseline; gap: 10px; margin-bottom: 16px; }}
-        .value-number {{ font-family: var(--font-mono); font-size: 27px; font-weight: 600; color: var(--black); }}
-        .value-arrow {{ font-size: 18px; }} .arrow-bad {{ color: var(--red); }} .arrow-good {{ color: var(--green); }}
-        .zscore-bar-container {{ height: 5px; background: var(--gray-200); border-radius: 999px; margin-bottom: 8px; overflow: visible; position: relative; }}
-        .zscore-bar {{ height: 100%; border-radius: 999px; transition: width .4s var(--ease); }}
-        /* Center tick marks z-score 0 (the historical average); bar_pct is calibrated
-           so z=0 always lands at 50%, see classify_indicator()'s contribution formula. */
-        .zscore-tick {{ position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: rgba(10,10,10,.30); z-index: 1; }}
-        [data-theme="dark"] .zscore-tick {{ background: rgba(232,232,232,.38); }}
-        .card-stats {{ display: flex; justify-content: space-between; gap: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--gray-600); margin-top: 9px; }}
-
-        /* Chart */
-        .chart-card {{ border: var(--border); border-radius: var(--radius); padding: 24px; background: var(--white); box-shadow: var(--shadow-sm); }}
-        .chart-controls {{ display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }}
-        .chart-btn {{ font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; padding: 7px 15px; border: var(--border); border-radius: 999px; background: var(--white); color: var(--gray-600); cursor: pointer; transition: all .15s var(--ease); }}
-        .chart-btn:hover {{ border-color: var(--blue); color: var(--blue); }}
-        .chart-btn.active {{ background: var(--blue); color: var(--white); border-color: var(--blue); }}
-        .chart-container {{ position: relative; height: 380px; }}
-        .chart-hint {{ font-size: 12px; color: var(--gray-400); font-family: var(--font-mono); margin-top: 12px; }}
-        /* Month gauge docked beside the chart (updates on hover, defaults to latest month); divider resizes chart vs gauge */
-        .chart-layout {{ display: flex; align-items: stretch; }}
-        .chart-layout .chart-container {{ flex: 1 1 auto; min-width: 0; }}
-        .chart-divider {{ flex: 0 0 auto; width: 20px; align-self: stretch; position: relative; display: flex; align-items: center; justify-content: center; cursor: ew-resize; touch-action: none; -webkit-user-select: none; user-select: none; }}
-        .chart-divider::before {{ content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--gray-200); transform: translateX(-50%); transition: background .15s var(--ease); }}
-        .chart-divider-grip {{ position: relative; z-index: 1; width: 5px; height: 34px; border-radius: 3px; background: var(--gray-200); border: 1px solid var(--gray-300); transition: background .15s var(--ease), border-color .15s var(--ease); }}
-        .chart-divider:hover .chart-divider-grip, .chart-divider.dragging .chart-divider-grip {{ background: var(--gray-400); border-color: var(--gray-400); }}
-        .chart-divider:hover::before, .chart-divider.dragging::before {{ background: var(--gray-300); }}
-        .chart-gauge-panel {{ flex: 0 0 var(--gauge-w, 232px); overflow: hidden; display: flex; align-items: center; justify-content: center; }}
-        .cg-inner {{ width: 216px; flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; text-align: center; }}
-        .cg-title {{ font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--gray-400); margin-bottom: 6px; }}
-        .cg-svg {{ width: 100%; max-width: 210px; height: auto; display: block; overflow: visible; }}
-        .cg-zone {{ fill: none; stroke-linecap: round; }}
-        .cg-marker {{ fill: var(--black); stroke: var(--white); stroke-width: 2; }}
-        .cg-end-label {{ font-family: var(--font-mono); font-size: 11px; fill: var(--gray-400); }}
-        .cg-val {{ font-family: var(--font-mono); font-weight: 600; font-size: 42px; }}
-        .cg-denom {{ font-family: var(--font-mono); font-size: 15px; fill: var(--gray-400); }}
-        .cg-month {{ font-family: var(--font-mono); font-size: 13px; color: var(--gray-600); margin-top: 2px; }}
-        .cg-status {{ font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-top: 6px; }}
-        .cg-note {{ font-family: var(--font-mono); font-size: 10.5px; color: var(--gray-400); margin-top: 5px; min-height: 14px; }}
-        @media (max-width: 720px) {{
-            .chart-layout {{ flex-direction: column; gap: 8px; }}
-            .chart-divider {{ display: none; }}
-            .chart-gauge-panel {{ flex: none; width: 100%; padding-left: 0; border-top: var(--border); padding-top: 18px; margin-top: 4px; overflow: visible; }}
-            .cg-inner {{ width: 100%; }}
-            .cg-svg {{ max-width: 240px; }}
-        }}
-
-        /* Footer */
-        .site-footer {{ padding: 44px 0; background: var(--blue-tint); border-top: var(--border); }}
-        .footer-inner {{ max-width: var(--maxw); margin: 0 auto; padding: 0 clamp(16px, 5vw, 40px); display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; }}
-        .footer-sources {{ font-size: 13px; color: var(--gray-600); line-height: 1.7; max-width: 640px; }}
-        .footer-sources strong {{ font-weight: 600; color: var(--black); }}
-        .footer-run {{ font-family: var(--font-mono); font-size: 11px; color: var(--gray-400); white-space: nowrap; }}
-        .footer-run strong {{ font-weight: 600; color: var(--black); }}
-        .footer-ls-logo {{ display: block; width: 165px; aspect-ratio: 257 / 41; background-color: #112130; -webkit-mask: url("{HERO_LOGO_SVG_SRC}") center / contain no-repeat; mask: url("{HERO_LOGO_SVG_SRC}") center / contain no-repeat; flex-shrink: 0; }}
-        [data-theme="dark"] .footer-ls-logo {{ background-color: transparent; -webkit-mask: none; mask: none; background-image: url("{HERO_LOGO_SVG_DARK_SRC}"); background-size: contain; background-repeat: no-repeat; background-position: left center; }}
-
-        /* Back to top */
-        .back-to-top {{ position: fixed; right: 24px; bottom: 24px; width: 46px; height: 46px; border-radius: 50%; border: none; background: var(--blue); color: var(--white); font-size: 20px; line-height: 1; cursor: pointer; box-shadow: var(--shadow-md); opacity: 0; visibility: hidden; transform: translateY(10px); transition: all .3s var(--ease); z-index: 40; }}
-        .back-to-top.show {{ opacity: 1; visibility: visible; transform: none; }}
-        .back-to-top:hover {{ background: var(--blue-deep); transform: translateY(-2px); box-shadow: var(--shadow-lg); }}
-
-        /* Responsive */
-        @media (max-width: 980px) {{
-            .hero-lockup {{ max-width: 460px; }}
-            .editorial-topbar {{ flex-direction: column; align-items: flex-start; gap: 10px; }}
-        }}
-        @media (max-width: 640px) {{
-            .alert-item {{ grid-template-columns: 1fr; gap: 10px; }}
-            .brand-text {{ display: none; }}
-            .hero-lockup {{ max-width: 240px; }}
-            .editorial-meta-row {{ gap: 10px; }}
-            .editorial-meta-divider {{ display: none; }}
-            .editorial-footer-bar {{ flex-direction: column; align-items: flex-start; gap: 14px; }}
-            .footer-inner {{ flex-direction: column; align-items: flex-start; }}
-            .nav-cluster {{ align-items: flex-start; }}
-            /* Left-align the nav and reserve space for the fixed theme toggle so the
-               "Clima Social" pill never sits under it. Flatten the nested header-nav
-               scroll so the whole row scrolls as one and the full pill stays reachable. */
-            .header-inner--centered {{ justify-content: flex-start; padding-right: 60px; }}
-            .header-nav {{ overflow-x: visible; flex: 0 0 auto; }}
-            .nav-link--clima {{ flex: 0 0 auto; }}
-            .nav-labels {{ padding-bottom: 2px; padding-right: 14px; }}
-            .nav-metro {{ display: none; }}
-            .nav-link {{ padding: 8px 14px; }}
-            .filter-chip, .chart-btn {{ min-height: 40px; }}
-            .clima-teaser {{ flex-direction: column; align-items: flex-start; padding: 28px 24px; gap: 20px; }}
-            .clima-arrow {{ align-self: flex-end; }}
-            .chart-hint {{ font-size: 11px; }}
-        }}
-        @media (prefers-reduced-motion: reduce) {{
-            * {{ animation: none !important; transition: none !important; scroll-behavior: auto !important; }}
-            .fade-in-section {{ opacity: 1; transform: none; }}
-        }}
-        @media print {{
-            .site-header, .back-to-top, .chart-controls, .chart-hint, .filter-bar, .theme-toggle {{ display: none !important; }}
-            .fade-in-section {{ opacity: 1 !important; transform: none !important; }}
-            .accordion-content {{ max-height: none !important; opacity: 1 !important; overflow: visible !important; }}
-            .panel, .context-card, .indicator-card, .alert-item, .chart-card {{ box-shadow: none !important; break-inside: avoid; }}
-            main > section {{ padding: 24px 0; }}
-            body {{ font-size: 12px; }}
-        }}
-        /* Dark mode */
-        [data-theme="dark"] {{
-            --blue: #4A90D9; --blue-deep: #5B9BD5;
-            --white: #111111; --black: #E8E8E8;
-            --gray-50: #181818; --gray-100: #222222; --gray-200: #2C2C2C;
-            --gray-300: #3A3A3A; --gray-400: #7A7A7A; --gray-600: #AAAAAA;
-            --blue-tint: #0A1929; --blue-soft: #1B3055; --red-tint: #200A0C; --green: #5CB85C;
-            --shadow-sm: 0 1px 2px rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.2);
-            --shadow-md: 0 6px 18px rgba(0,0,0,.35), 0 2px 6px rgba(0,0,0,.25);
-            --shadow-lg: 0 16px 40px rgba(0,0,0,.5);
-        }}
-        [data-theme="dark"] .site-header {{ background: rgba(17,17,17,.9); }}
-        /* Mirror the light-mode overlay (page color over the video) so the banner
-           blends into the page bg instead of crushing to black: tint toward the
-           #111111 page color, which also neutralizes the video's faint blue cast. */
-        [data-theme="dark"] .hero-video-overlay {{ background: rgba(17,17,17,0.5); }}
-        [data-theme="dark"] .hero-lockup-svg {{ background-color: transparent; -webkit-mask: none; mask: none; background-image: url("{HERO_LOGO_SVG_DARK_SRC}"); background-size: contain; background-repeat: no-repeat; background-position: center; }}
-        [data-theme="dark"] .hero-lockup-dr {{ color: #f6ecdb; }}
-        [data-theme="dark"] .hero-lockup-ei {{ color: #0e3c88; }}
-        /* Alerted (stress) cards: keep the post-scroll blink and hover red-toned
-           in dark mode instead of flashing the light pink/white used in light mode. */
-        [data-theme="dark"] .card-stress:hover {{ background: #2a1012; }}
-        [data-theme="dark"] .blink-alert {{ animation-name: redBlinkDark; }}
-        @keyframes redBlinkDark {{ 0%, 100% {{ background-color: var(--red-tint); border-color: var(--red); }} 50% {{ background-color: #3a1416; border-color: #ff6b6b; box-shadow: 0 0 16px rgba(206,17,38,0.5); }} }}
-        [data-theme="dark"] .editorial-status-badge {{ color: var(--gray-400); border-color: var(--gray-400); }}
-        [data-theme="dark"] .editorial-status-badge::before {{ background: var(--gray-400); }}
-        [data-theme="dark"] .editorial-score-num {{ color: var(--black); }}
-        [data-theme="dark"] .meter-marker {{ background: var(--black); }}
-        [data-theme="dark"] .nav-link {{ text-shadow: none; }}
-        [data-theme="dark"] .site-footer {{ background: var(--gray-50); }}
-        .theme-toggle {{ position: fixed; top: 12px; right: 16px; z-index: 200; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--gray-200); background: var(--white); color: var(--gray-600); cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-sm); transition: background .2s var(--ease), border-color .2s var(--ease), box-shadow .2s var(--ease); padding: 0; -webkit-tap-highlight-color: transparent; }}
-        .theme-toggle:hover {{ background: var(--gray-100); box-shadow: var(--shadow-md); }}
-        .theme-icon {{ position: absolute; width: 18px; height: 18px; transition: opacity .3s var(--ease), transform .4s var(--ease); }}
-        .theme-icon--sun {{ opacity: 0; transform: rotate(90deg) scale(0.6); }}
-        .theme-icon--moon {{ opacity: 1; transform: none; }}
-        [data-theme="dark"] .theme-icon--sun {{ opacity: 1; transform: none; }}
-        [data-theme="dark"] .theme-icon--moon {{ opacity: 0; transform: rotate(-90deg) scale(0.6); }}
-
-        /* Skip link (a11y): first tab stop, jumps past header/video to the score */
-        .skip-link {{ position: fixed; top: 10px; left: 10px; z-index: 300; background: var(--blue); color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; text-decoration: none; transform: translateY(-200%); transition: transform .2s var(--ease); }}
-        .skip-link:focus {{ transform: none; }}
-
-        /* Sticky mini-score: keeps the headline number visible after the hero scrolls away */
-        .header-inner--centered {{ position: relative; }}
-        .header-score {{ position: absolute; left: clamp(16px, 5vw, 40px); top: 50%; transform: translateY(-50%) translateY(-6px); display: inline-flex; align-items: baseline; gap: 7px; font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--black); text-decoration: none; padding: 6px 12px; border-radius: 999px; border: var(--border); background: var(--gray-50); box-shadow: var(--shadow-sm); opacity: 0; pointer-events: none; transition: opacity .25s var(--ease), transform .25s var(--ease); white-space: nowrap; }}
-        .header-score.show {{ opacity: 1; pointer-events: auto; transform: translateY(-50%); }}
-        .header-score:hover {{ background: var(--gray-100); }}
-        .header-score .hs-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--gray-400); align-self: center; flex-shrink: 0; }}
-        .header-score .hs-denom {{ font-size: 10.5px; color: var(--gray-400); font-weight: 400; }}
-        .header-score .hs-status {{ font-size: 10.5px; color: var(--gray-600); font-weight: 500; letter-spacing: .05em; text-transform: uppercase; padding-left: 8px; border-left: 1px solid var(--gray-200); }}
-        @media (max-width: 900px) {{ .header-score {{ display: none; }} }}
-
-        /* Status dot: hero badge and header pill both pick up the classification
-           color. Placed after the dark-mode badge override above so it wins the
-           specificity tie in both themes (equal specificity, later in source). */
-        .editorial-status-badge[data-status="low"]::before, .header-score[data-status="low"] .hs-dot {{ background: var(--green); }}
-        .editorial-status-badge[data-status="moderate"]::before, .header-score[data-status="moderate"] .hs-dot {{ background: var(--blue); }}
-        .editorial-status-badge[data-status="high"]::before, .header-score[data-status="high"] .hs-dot {{ background: var(--red); }}
-
-        /* Stress chip carries the alert emphasis when alerts are active */
-        .chip--hot {{ border-color: rgba(206,17,38,.4); background: var(--red-tint); color: var(--red); }}
-        .chip--hot:hover {{ animation: alertPulse .9s ease-in-out infinite; }}
-        @keyframes alertPulseDark {{ 0%, 100% {{ background-color: var(--red-tint); border-color: var(--red); box-shadow: none; }} 50% {{ background-color: #3a1416; border-color: #ff6b6b; box-shadow: 0 0 14px rgba(206,17,38,0.55); }} }}
-        [data-theme="dark"] .chip--hot:hover {{ animation-name: alertPulseDark; }}
-
-        /* Compact glossary replacing the six accordion legend boxes */
-        .glossary {{ margin-bottom: 28px; border: var(--border); border-radius: var(--radius); background: var(--gray-50); padding: 18px 20px; }}
-        .glossary-status {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px 22px; }}
-        .g-item {{ display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }}
-        .g-item .legend-dot {{ margin-top: 4px; }}
-        .g-item b {{ font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; letter-spacing: .07em; display: block; margin-bottom: 2px; color: var(--black); }}
-        .g-item div span {{ color: var(--gray-600); line-height: 1.55; display: block; }}
-        .glossary-metrics {{ display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 14px; border-top: var(--border); font-size: 12.5px; color: var(--gray-600); line-height: 1.55; }}
-        .glossary-metrics b {{ color: var(--black); font-weight: 600; }}
-
-        /* Alert items link to their indicator card */
-        .alert-item.linkable {{ grid-template-columns: 110px 1fr auto; cursor: pointer; transition: transform .2s var(--ease), box-shadow .2s var(--ease); }}
-        .alert-item.linkable:hover {{ transform: translateY(-2px); box-shadow: var(--shadow-md); }}
-        .alert-go {{ align-self: center; font-size: 18px; line-height: 1; color: var(--gray-400); transition: transform .2s var(--ease), color .2s var(--ease); }}
-        .alert-item.linkable:hover .alert-go {{ transform: translateX(4px); color: var(--blue); }}
-        .alert-stress.linkable:hover .alert-go {{ color: var(--red); }}
-        @media (max-width: 640px) {{ .alert-item.linkable {{ grid-template-columns: 1fr; }} .alert-go {{ display: none; }} }}
-        @keyframes cardFlash {{ 0% {{ box-shadow: 0 0 0 0 var(--flash, rgba(0,45,98,.5)); }} 70% {{ box-shadow: 0 0 0 10px transparent; }} 100% {{ box-shadow: 0 0 0 0 transparent; }} }}
-        .flash-card {{ animation: cardFlash .9s var(--ease) 2; }}
-    </style>
-    <noscript><style>
-        .fade-in-section {{ opacity: 1 !important; transform: none !important; }}
-        .accordion-content {{ max-height: none !important; opacity: 1 !important; }}
-        .dropdown-arrow {{ display: none; }}
-    </style></noscript>
-    <script>(function(){{var t=localStorage.getItem('dr-ei-theme');if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Informe semanal de vulnerabilidad económica de la República Dominicana — La Sociedad.">
+<meta name="theme-color" content="#002D62">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" href="https://cdn.prod.website-files.com/66019da45405261eac2c08e8/660d5e71b70a59f15069d753_Favicon-berlinblue.png">
+<title>Economic Intelligence &#8212; La Sociedad</title>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="La Sociedad">
+<meta property="og:title" content="DR Economic Intelligence · Índice de Vulnerabilidad Económica">
+<meta property="og:description" content="Informe semanal automatizado de vulnerabilidad económica de la República Dominicana a partir de fuentes oficiales: BCRD, SB y FRED.">
+<meta property="og:url" content="https://economic-intelligence.lasociedad.com.do/">
+<meta property="og:locale" content="es_DO">
+<meta name="twitter:card" content="summary">
+<script>(function(){{try{{if(localStorage.getItem('dr-ei-theme')==='dark')document.documentElement.setAttribute('data-theme','dark');}}catch(e){{}}}})();</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+<style>
+{styles}</style>
+<noscript><style>
+.theme, .filters, .ranges, .up, .readout, .chart-box, .keys, .hint {{ display: none !important; }}
+.name button::after {{ display: none; }}
+tr.detail[hidden] {{ display: table-row !important; }}
+@media screen and (max-width: 880px) {{ tr.detail[hidden] {{ display: block !important; }} }}
+</style></noscript>
 </head>
 <body>
+<a class="skip" href="#resultado">Saltar al contenido</a>
 
-<a class="skip-link" href="#resumen">Saltar al contenido</a>
-
-<div class="top-accent" id="top"></div>
-
-<header class="site-header">
-    <div class="header-inner header-inner--centered">
-        <a href="#top" class="header-score" id="headerScore" data-status="{status_key_lower}" aria-label="Índice actual {score:.1f} de 100, {status_label.lower()}. Volver al inicio.">
-            <span class="hs-dot" aria-hidden="true"></span>{score:.1f}<span class="hs-denom">/100</span><span class="hs-status">{hs_status_short}</span>
-        </a>
-        <div class="nav-cluster" id="navCluster">
-            <div class="nav-labels">
-                <nav class="header-nav" id="mainNav" aria-label="Secciones del informe">
-                    {context_nav}
-                    <a href="#indicadores-seguimiento" class="nav-link">Indicadores</a>
-                    <a href="#panel-indicadores" class="nav-link">Panel</a>
-                    <a href="#historial-indice" class="nav-link">Historial</a>
-                </nav>
-                <a href="#clima-social-entry" class="nav-link nav-link--clima">
-                    <svg aria-hidden="true" style="position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none"><path id="climaRect" fill="none" stroke="#0373fc" stroke-width="2" stroke-linecap="round"/></svg>
-                    Clima Social
-                </a>
-            </div>
-            <svg class="nav-metro" id="navMetro" aria-hidden="true">
-                <defs>
-                    <linearGradient id="metroFill" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="600" y2="0">
-                        <stop offset="0%" stop-color="#002D62"/>
-                        <stop offset="50%" stop-color="#4A90D9"/>
-                        <stop offset="78%" stop-color="#0373fc"/>
-                        <stop offset="100%" stop-color="#0373fc"/>
-                    </linearGradient>
-                </defs>
-                <line id="metroTrack" x1="0" y1="7" x2="100" y2="7" stroke="#E0E0E0" stroke-width="1.5" stroke-linecap="round"/>
-                <line id="metroFillLine" x1="0" y1="7" x2="0" y2="7" stroke="url(#metroFill)" stroke-width="2" stroke-linecap="round"/>
-                <g id="metroNodes"></g>
-            </svg>
-        </div>
-    </div>
+<header class="report-head" id="top">
+  <div class="head-bg" aria-hidden="true">
+    <video class="v-light" muted loop playsinline preload="none" src="{HERO_VIDEO_SRC}"></video>
+    <video class="v-dark" muted loop playsinline preload="none" src="{HERO_VIDEO_DARK_SRC}"></video>
+  </div>
+  <div class="wrap">
+    <a class="logo" href="https://www.lasociedad.com.do/" target="_blank" rel="noopener" aria-label="Sitio web de La Sociedad"></a>
+    <dl class="fields">
+      <div><dt>Informe</dt><dd>Vulnerabilidad económica, República Dominicana</dd></div>
+      <div><dt>Período</dt><dd>{period}</dd></div>
+    </dl>
+  </div>
 </header>
 
-<main>
+<div class="tabs">
+  <div class="wrap">
+    <nav id="nav" aria-label="Secciones del informe">
+      <a href="#resultado">Resultado</a>
+      <a href="#indicadores">Indicadores</a>
+      <a href="#analisis">Análisis</a>
+      <a href="#historial">Historial</a>
+      {context_nav}
+      <a href="#clima">Clima Social</a>
+    </nav>
+    <span class="mini" id="mini">{score:.1f} / 100 &middot; {status_short}</span>
+    <button type="button" class="theme" id="theme" aria-label="Cambiar tema">
+      <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3 7 7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></svg>
+    </button>
+  </div>
+</div>
 
-    <section class="hero" id="resumen">
-
-        <div class="hero-banner">
-            <div class="hero-video-wrap">
-                <video class="hero-video hero-video--light" autoplay muted loop playsinline>
-                    <source src="{HERO_VIDEO_SRC}" type="video/mp4">
-                </video>
-                <video class="hero-video hero-video--dark" autoplay muted loop playsinline>
-                    <source src="{HERO_VIDEO_DARK_SRC}" type="video/mp4">
-                </video>
-                <div class="hero-video-overlay"></div>
-            </div>
-            <div class="hero-banner-inner">
-                <div class="hero-lockup" role="img" aria-label="La Sociedad — DR Economic Intelligence">
-                    <span class="hero-lockup-svg" aria-hidden="true"></span>
-                    <div class="hero-lockup-tagline" aria-hidden="true">
-                        <span class="hero-lockup-dr">DR </span><span class="hero-lockup-ei">Economic Intelligence</span>
-                    </div>
-                </div>
-            </div>
+<main class="wrap">
+  <section class="result" id="resultado">
+    <div>
+      <p class="kicker">Índice de Vulnerabilidad Económica</p>
+      <h1><span class="score">{score:.1f} de 100.</span>{headline}</h1>
+      <p class="explain">Mide la presión sobre la economía dominicana: más alto es peor. El punto neutro es 50, con los indicadores en su promedio de los últimos 3 a 5 años.</p>
+      <p>{status_desc}</p>
+      <p>{trend_html}</p>
+      {"".join(notes)}
+    </div>
+    <div>
+      <div class="ruler">
+        <span class="pin-label" style="left:{pin:.1f}%">{score:.1f}</span>
+        <div class="bar" role="img" aria-label="Puntuación {score:.1f} de 100">
+          <span style="width:{MODERATE_STRESS_THRESHOLD:.1f}%;background:var(--band-normal)"></span><span style="width:{HIGH_STRESS_THRESHOLD - MODERATE_STRESS_THRESHOLD:.1f}%;background:var(--band-watch)"></span><span style="width:{100 - HIGH_STRESS_THRESHOLD:.1f}%;background:var(--band-alert)"></span>
         </div>
+        <span class="pin" style="left:{pin:.1f}%"></span>
+        <div class="scale"><span style="left:0">0 &middot; Normal</span><span style="right:{98.8 - MODERATE_STRESS_THRESHOLD:.1f}%">{MODERATE_STRESS_THRESHOLD:.1f}</span><span style="left:{HIGH_STRESS_THRESHOLD:.1f}%">{HIGH_STRESS_THRESHOLD:.1f} &middot; Alerta</span><span style="right:0">100</span></div>
+        <div class="ends"><span>&#8592; Menos presión</span><span>Más presión &#8594;</span></div>
+      </div>
+      <div class="tally" id="tally" role="group" aria-label="Resumen de indicadores">{tally}</div>
+    </div>
+  </section>
 
-        <div class="container hero-editorial">
+  <section class="sec" id="indicadores">
+    <div class="sec-head">
+      <div><h2>Panel de indicadores</h2><p class="when">{table_when}</p></div>
+      <div class="filters" id="filters" role="group" aria-label="Filtrar indicadores por estado">{filters}</div>
+    </div>
+    <table class="results">
+      <thead><tr>
+        <th scope="col">Indicador</th><th scope="col" class="num">Resultado</th><th scope="col">Frente al mes anterior</th>
+        <th scope="col">Marca</th><th scope="col">Frente a su promedio (a la derecha, más presión)</th>
+        <th scope="col" class="num">Z-score</th><th scope="col" class="num">Peso</th>
+      </tr></thead>
+      <tbody id="rows">{rows}</tbody>
+    </table>
+    <p class="empty" id="empty" hidden></p>
+    <div class="legend">
+      <p><b>Alerta.</b> Supera 1.5 desviaciones estándar de su promedio reciente en dirección de estrés, o cruza un límite fijo.</p>
+      <p><b>Vigilancia.</b> Supera 0.75 desviaciones estándar en dirección de estrés, sin llegar a alerta. Requiere seguimiento.</p>
+      <p><b>Normal.</b> Dentro de su rango habitual reciente. No representa riesgo inmediato.</p>
+      <p class="wide"><b>Límites fijos.</b> También marcan alerta, sin importar su historia: inflación desde {ipc_limit:g}%, tasa de cambio desde {dop_limit:g}, confianza del consumidor de EE.UU. en {sentiment_limit:g} o menos, y un cambio de {GAS_MOM_THRESHOLD_DOP:g} DOP o más en un mes, al alza o a la baja, en la gasolina premium. En esos casos el indicador cuenta como presión máxima.</p>
+      <p class="wide"><b>Z-score:</b> desviaciones estándar respecto al promedio reciente, que es el de los últimos 3 años (5 para inflación y tasa de cambio). La línea central de cada barra señala ese promedio. <b>Peso:</b> contribución porcentual del indicador al índice total.</p>
+    </div>
+  </section>
 
-            <div class="editorial-topbar">
-                <span class="editorial-index-label">Índice de Vulnerabilidad Económica</span>
-                <span class="editorial-status-badge" data-status="{status_key_lower}">{status_label}</span>
-            </div>
+  <section class="sec" id="analisis">
+    <div class="sec-head"><h2>Análisis semanal</h2></div>
+    <div class="prose"><p>{briefing}</p></div>
+  </section>
 
-            <div class="editorial-score-row">
-                <span class="editorial-score-num">{score:.1f}</span>
-                <span class="editorial-score-denom">/100</span>
-            </div>
-
-            <div class="editorial-meta-row">
-                {editorial_meta_html}
-            </div>
-
-            <div class="score-meter" role="img" aria-label="Puntuación {score:.1f} de 100">
-                <div class="meter-track"><div class="meter-marker" style="left:{meter_pos:.1f}%"></div></div>
-                <div class="meter-scale"><span style="left:0">0</span><span style="left:{MODERATE_STRESS_THRESHOLD:.1f}%">{MODERATE_STRESS_THRESHOLD:.1f}</span><span style="left:{HIGH_STRESS_THRESHOLD:.1f}%">{HIGH_STRESS_THRESHOLD:.1f}</span><span style="left:100%">100</span></div>
-                <div class="meter-caption">
-                    <span class="zone-key"><span class="zone-swatch" style="background:var(--blue-soft)"></span>Normal</span>
-                    <span class="zone-key"><span class="zone-swatch" style="background:var(--blue)"></span>Moderado ({MODERATE_STRESS_THRESHOLD:.1f}+)</span>
-                    <span class="zone-key"><span class="zone-swatch" style="background:var(--red)"></span>Alerta ({HIGH_STRESS_THRESHOLD:.1f}+)</span>
-                </div>
-            </div>
-
-            <div class="editorial-footer-bar">
-                <span class="editorial-status-desc">{status_desc}</span>
-                <div class="summary-chips" role="group" aria-label="Resumen de indicadores">
-                    <button type="button" class="{stress_chip_class}" onclick="jumpFilter('stress')" aria-label="{stress_n} indicadores en alerta"><span class="chip-dot" aria-hidden="true"></span><b>{stress_n}</b>&nbsp;en alerta</button>
-                    <button type="button" class="chip chip-watch" onclick="jumpFilter('watch')" aria-label="{watch_n} indicadores en vigilancia"><span class="chip-dot" aria-hidden="true"></span><b>{watch_n}</b>&nbsp;en vigilancia</button>
-                    <button type="button" class="chip chip-normal" onclick="jumpFilter('normal')" aria-label="{normal_n} indicadores normales"><span class="chip-dot" aria-hidden="true"></span><b>{normal_n}</b>&nbsp;normales</button>
-                </div>
-            </div>
-
-            {editorial_notes_html}
-        </div>
-
-    </section>
-
-    <section>
-        <div class="container">
-            <div class="section-head"><h2 class="section-label">Análisis semanal</h2><span class="section-rule"></span></div>
-            <div class="briefing-text"><p>{briefing}</p></div>
-        </div>
-    </section>
-
-    {context_section_html}
-
-    <section id="indicadores-seguimiento">
-        <div class="container">
-            <div class="section-head"><h2 class="section-label">Indicadores en seguimiento</h2><span class="section-rule"></span></div>
-            <p class="section-intro">Indicadores que se desvían de forma notable de su promedio histórico y concentran la atención esta semana. Toque una alerta para ver el detalle del indicador.</p>
-            <div class="alerts-list">{alert_html}</div>
-        </div>
-    </section>
-
-    <section id="panel-indicadores">
-        <div class="container">
-            <div class="section-head"><h2 class="section-label">Panel de indicadores</h2><span class="section-rule"></span></div>
-            <div class="legend-intro">Cómo interpretar cada indicador</div>
-            <div class="glossary">
-                <div class="glossary-status">
-                    <div class="g-item"><span class="legend-dot" style="background:var(--red)" aria-hidden="true"></span><div><b>ALERTA</b><span>Supera 1.5 desviaciones estándar de su promedio histórico en dirección de estrés.</span></div></div>
-                    <div class="g-item"><span class="legend-dot" style="background:var(--blue)" aria-hidden="true"></span><div><b>VIGILANCIA</b><span>Desviación notable, sin superar el umbral de alerta. Requiere seguimiento.</span></div></div>
-                    <div class="g-item"><span class="legend-dot" style="background:var(--gray-400)" aria-hidden="true"></span><div><b>NORMAL</b><span>Dentro de sus rangos históricos habituales. No representa riesgo inmediato.</span></div></div>
-                </div>
-                <div class="glossary-metrics">
-                    <span><b>Z-score:</b> desviaciones estándar respecto al promedio histórico. La marca central de cada barra señala ese promedio.</span>
-                    <span><b>Peso:</b> contribución porcentual del indicador al índice total.</span>
-                    <span><b>&#8593;&#8595; Tendencia:</b> cambio frente al mes anterior; rojo si desfavorable, verde si favorable.</span>
-                </div>
-            </div>
-            <div class="filter-bar" role="group" aria-label="Filtrar indicadores por estado">
-                <button type="button" class="filter-chip active" data-filter="all" onclick="filterIndicators('all', this)">Todos ({total_n})</button>
-                <button type="button" class="filter-chip" data-filter="stress" onclick="filterIndicators('stress', this)">Alerta ({stress_n})</button>
-                <button type="button" class="filter-chip" data-filter="watch" onclick="filterIndicators('watch', this)">Vigilancia ({watch_n})</button>
-                <button type="button" class="filter-chip" data-filter="normal" onclick="filterIndicators('normal', this)">Normal ({normal_n})</button>
-            </div>
-            <div class="cards-grid">{cards}</div>
-        </div>
-    </section>
-
-    <section id="historial-indice">
-        <div class="container">
-            <div class="section-head"><h2 class="section-label">Historial completo del índice</h2><span class="section-rule"></span></div>
-            <div class="chart-card">
-                <div class="chart-controls">
-                    <button class="chart-btn" data-range="12">12 meses</button>
-                    <button class="chart-btn" data-range="24">24 meses</button>
-                    <button class="chart-btn active" data-range="36">36 meses</button>
-                    <button class="chart-btn" data-range="0">Todo</button>
-                </div>
-                <div class="chart-layout">
-                    <div class="chart-container"><canvas id="scoreChart" role="img" aria-label="Gráfico de líneas del historial mensual del Índice de Vulnerabilidad Económica, escala 0 a 100, con umbral de alerta en {HIGH_STRESS_THRESHOLD}."></canvas></div>
-                    <div class="chart-divider" id="chartDivider" role="separator" aria-orientation="vertical" aria-label="Ajustar ancho del gráfico" tabindex="0"><div class="chart-divider-grip"></div></div>
-                    <aside class="chart-gauge-panel" aria-live="polite">
-                        <div class="cg-inner">
-                            <div class="cg-title">Puntuación del mes</div>
-                            <svg id="gaugeC" class="cg-svg" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-                                <g class="cg-zones"></g>
-                                <g class="cg-overlay"></g>
-                            </svg>
-                            <div class="cg-month" id="cgMonth">&mdash;</div>
-                            <div class="cg-status" id="cgStatus">&mdash;</div>
-                            <div class="cg-note" id="cgNote"></div>
-                        </div>
-                    </aside>
-                </div>
-                <div class="chart-hint">Desplácese para hacer zoom · Doble clic para restablecerlo · Arrastre para navegar · La línea roja marca el umbral de alerta ({HIGH_STRESS_THRESHOLD}) · Pase el cursor sobre un mes para ver su puntuación</div>
-            </div>
-        </div>
-    </section>
-
+  <section class="sec" id="historial">
+    <div class="sec-head">
+      <div><h2>Historial completo del índice</h2></div>
+      <div class="ranges" role="group" aria-label="Período del gráfico">
+        <button type="button" data-range="12" aria-pressed="false">12 meses</button><button type="button" data-range="24" aria-pressed="false">24 meses</button><button type="button" data-range="36" aria-pressed="true">36 meses</button><button type="button" data-range="0" aria-pressed="false">Todo</button>
+      </div>
+    </div>
+    <p class="readout" id="readout" aria-live="polite"></p>
+    <noscript><p class="note">Active JavaScript para ver el gráfico del historial.</p></noscript>
+    <div class="chart-box"><canvas id="chart" tabindex="0" role="img" aria-label="Historial mensual del índice, escala 0 a 100, con umbral de alerta en {HIGH_STRESS_THRESHOLD}. Use las flechas para recorrer los meses." data-moderate="{MODERATE_STRESS_THRESHOLD}" data-high="{HIGH_STRESS_THRESHOLD}" data-components="{n_components}"></canvas></div>
+    <div class="keys"><span><i></i>Cifra completa</span><span><i class="prov"></i>Avance Estimado</span><span><i class="est"></i>Índice estimado (menos de {n_components} indicadores)</span></div>
+    <p class="hint">Desplácese sobre el gráfico para acercar. Arrastre para moverse. Doble clic para restablecer.{estimate_gap}</p>
+  </section>
+{context_section}
 </main>
 
-<section id="clima-social-entry" style="padding: 72px 0; border-top: var(--border);">
-    <div class="container">
-        <div class="section-head"><h2 class="section-label">Más de La Sociedad</h2><span class="section-rule"></span></div>
-        <a href="clima-social.html" class="clima-teaser">
-            <div class="clima-teaser-left">
-                <div class="clima-teaser-tag">Informe · Ola 8 · Julio 2026</div>
-                <div class="clima-teaser-title">Clima Social Dominicano</div>
-                <div class="clima-teaser-desc">The Trust Gap: confianza institucional, economía cotidiana y percepción ciudadana de la República Dominicana. Basado en 800 entrevistas realizadas en julio de 2026.</div>
-                <div class="clima-teaser-meta">n=800 &nbsp;·&nbsp; Levantamiento julio 2026 &nbsp;·&nbsp; LS Consulting / La Sociedad</div>
-            </div>
-            <div class="clima-arrow"></div>
-        </a>
+<section class="wrap sec more" id="clima">
+  <div class="sec-head"><h2>Más de La Sociedad</h2></div>
+  <a class="clima" href="clima-social.html">
+    <div class="txt">
+      <strong>Clima Social Dominicano</strong>
+      <span>The Trust Gap: confianza institucional, economía cotidiana y percepción ciudadana de la República Dominicana. Basado en 800 entrevistas realizadas en julio de 2026.</span>
+      <span>Informe · Ola 8 · Julio 2026 · n=800 · Levantamiento julio 2026 · LS Consulting / La Sociedad</span>
     </div>
+    <span class="go" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+  </a>
 </section>
 
-<footer class="site-footer">
-    <div class="footer-inner">
-        <div class="footer-sources">
-            <strong>Fuentes:</strong> Banco Central de la República Dominicana (BCRD) · Superintendencia de Bancos (SB) · Reserva Federal de EE.UU. (FRED)<br>
-        </div>
-        <div class="footer-run"><a href="https://github.com/ianperaltahirujo/dr-economic-intelligence" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;"><strong>Ver código fuente &#8599;</strong></a></div>
-    </div>
-    <div style="max-width:var(--maxw);margin:16px auto 0;padding:0 clamp(16px,5vw,40px);border-top:var(--border);padding-top:16px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
-        <a href="https://www.lasociedad.com.do/" target="_blank" rel="noopener" aria-label="La Sociedad" style="display:flex;align-items:center;text-decoration:none;"><span class="footer-ls-logo" aria-hidden="true"></span></a>
-        <span style="font-size:11px;color:var(--gray-400);font-family:var(--font-mono);">Copyright &copy; 2026 &nbsp;/&nbsp; La Sociedad SRL</span>
-    </div>
+<footer>
+  <div class="wrap foot">
+    <a class="logo" href="https://www.lasociedad.com.do/" target="_blank" rel="noopener" aria-label="Sitio web de La Sociedad"></a>
+    <p class="s1"><b>Fuentes:</b> Banco Central de la República Dominicana (BCRD)</p>
+    <p class="legal"><a href="https://github.com/ianperaltahirujo/dr-economic-intelligence" target="_blank" rel="noopener">Ver código fuente</a> · Copyright &copy; 2026 La Sociedad SRL</p>
+    <p class="s2">Superintendencia de Bancos (SB) · Reserva Federal de EE.UU. (FRED)</p>
+  </div>
 </footer>
+<button type="button" class="up" id="up" aria-label="Volver arriba" title="Volver arriba"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21V4M5 11l7-7 7 7"/></svg></button>
 
-<button id="backToTop" class="back-to-top" aria-label="Volver al inicio" onclick="window.scrollTo({{top:0,behavior:'smooth'}})">&#8593;</button>
-<button id="themeToggle" class="theme-toggle" aria-label="Cambiar tema">
-    <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-    <svg class="theme-icon theme-icon--moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-</button>
-
+<script type="application/json" id="chart-data">{chart_data}</script>
 <script>
-document.addEventListener("DOMContentLoaded", function() {{
-    // Sparklines
-    document.querySelectorAll('.sparkline').forEach(canvas => {{
-        try {{
-            const data = JSON.parse(canvas.getAttribute('data-chart'));
-            if (!data || !data.length) return;
-            new Chart(canvas.getContext('2d'), {{
-                type: 'line',
-                data: {{ labels: data.map((_, i) => i), datasets: [{{ data, borderColor: '#002D62', backgroundColor: 'rgba(0,45,98,0.07)', borderWidth: 2, tension: 0.35, pointRadius: data.map((_, i) => i === data.length - 1 ? 2.5 : 0), pointBackgroundColor: '#002D62', pointBorderColor: '#002D62', fill: true }}] }},
-                options: {{ responsive: true, maintainAspectRatio: false, animation: false, plugins: {{ legend: {{ display: false }}, tooltip: {{ enabled: false }} }}, scales: {{ x: {{ display: false }}, y: {{ display: false }} }}, layout: {{ padding: 2 }}, elements: {{ line: {{ borderCapStyle: 'round' }} }} }}
-            }});
-        }} catch(e) {{ console.error("Sparkline error", e); }}
-    }});
-
-    // Keyboard support for expandable cards
-    document.querySelectorAll('.interactive-card').forEach(el => {{
-        el.setAttribute('role', 'button');
-        el.setAttribute('tabindex', '0');
-        el.setAttribute('aria-expanded', 'false');
-        el.addEventListener('keydown', e => {{
-            if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); el.click(); }}
-        }});
-    }});
-
-    // Reveal sections on scroll
-    const fadeObserver = new IntersectionObserver(entries => {{
-        entries.forEach(e => {{ if (e.isIntersecting) e.target.classList.add('is-visible'); }});
-    }}, {{ threshold: 0.12 }});
-    document.querySelectorAll('main > section').forEach(sec => {{ sec.classList.add('fade-in-section'); fadeObserver.observe(sec); }});
-
-    // Scroll-spy handled by the NAV METRO LINE block below (single source of truth for .active)
-
-    // Back-to-top visibility
-    const btt = document.getElementById('backToTop');
-    if (btt) {{
-        window.addEventListener('scroll', () => {{
-            if (window.scrollY > 600) btt.classList.add('show'); else btt.classList.remove('show');
-        }}, {{ passive: true }});
-    }}
-
-    // Alert items link to their indicator card: scroll there, open it, flash it.
-    // Matched by visible label text so the enhancement degrades to a plain list
-    // if a label ever drifts out of sync with the cards.
-    const FLASH_COLORS = {{ stress: 'rgba(206,17,38,.5)', watch: 'rgba(0,45,98,.45)', normal: 'rgba(153,153,153,.5)' }};
-    document.querySelectorAll('.alert-item').forEach(item => {{
-        const labelEl = item.querySelector('.alert-content strong');
-        if (!labelEl) return;
-        const target = Array.from(document.querySelectorAll('.indicator-card')).find(card => {{
-            const l = card.querySelector('.card-label');
-            return l && l.textContent.trim() === labelEl.textContent.trim();
-        }});
-        if (!target) return;
-        item.classList.add('linkable');
-        item.setAttribute('role', 'button');
-        item.setAttribute('tabindex', '0');
-        item.setAttribute('aria-label', 'Ver detalle de ' + labelEl.textContent.trim());
-        const go = document.createElement('span');
-        go.className = 'alert-go'; go.setAttribute('aria-hidden', 'true'); go.textContent = '→';
-        item.appendChild(go);
-        const activate = () => {{
-            filterIndicators('all');
-            if (!target.classList.contains('active')) toggleAccordion(target);
-            target.style.setProperty('--flash', FLASH_COLORS[target.getAttribute('data-status')] || FLASH_COLORS.normal);
-            // Measure on the next frame so the filter/accordion layout changes are
-            // applied first; measuring in the same tick scrolls to a stale position.
-            requestAnimationFrame(() => {{
-                const headerH = (document.querySelector('.site-header') || {{ offsetHeight: 0 }}).offsetHeight;
-                const y = target.getBoundingClientRect().top + window.scrollY - headerH - 14;
-                window.scrollTo({{ top: y, behavior: 'smooth' }});
-            }});
-            setTimeout(() => {{
-                target.classList.remove('flash-card');
-                void target.offsetWidth;
-                target.classList.add('flash-card');
-            }}, 450);
-        }};
-        item.addEventListener('click', activate);
-        item.addEventListener('keydown', e => {{
-            if (e.key === 'Enter' || e.key === ' ') {{ e.preventDefault(); activate(); }}
-        }});
-    }});
-
-    // Sticky mini-score: show the pill once the hero score row leaves the viewport
-    const headerScore = document.getElementById('headerScore');
-    const scoreRow = document.querySelector('.editorial-score-row');
-    if (headerScore && scoreRow && 'IntersectionObserver' in window) {{
-        new IntersectionObserver(entries => {{
-            const e = entries[0];
-            headerScore.classList.toggle('show', !e.isIntersecting && e.boundingClientRect.top < 0);
-        }}, {{ threshold: 0 }}).observe(scoreRow);
-    }}
-}});
-
-function toggleAccordion(element) {{
-    const group = element.getAttribute('data-group');
-    const elementsToToggle = group
-        ? Array.from(document.querySelectorAll(`[data-group="${{group}}"]`))
-        : [element];
-    const isOpening = !element.classList.contains('active');
-    elementsToToggle.forEach(el => {{
-        const content = el.querySelector('.accordion-content');
-        if (isOpening) {{
-            el.classList.add('active');
-            el.setAttribute('aria-expanded', 'true');
-            if (content) {{ content.classList.add('open'); content.style.maxHeight = content.scrollHeight + "px"; }}
-        }} else {{
-            el.classList.remove('active');
-            el.setAttribute('aria-expanded', 'false');
-            if (content) {{ content.classList.remove('open'); content.style.maxHeight = null; }}
-        }}
-    }});
-}}
-
-function filterIndicators(status, btn) {{
-    document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
-    if (btn) {{ btn.classList.add('active'); }}
-    else {{ const b = document.querySelector(`.filter-chip[data-filter="${{status}}"]`); if (b) b.classList.add('active'); }}
-    document.querySelectorAll('.indicator-card').forEach(card => {{
-        const match = (status === 'all') || (card.getAttribute('data-status') === status);
-        card.style.display = match ? '' : 'none';
-    }});
-}}
-
-function jumpFilter(status) {{
-    filterIndicators(status);
-    const panel = document.getElementById('panel-indicadores');
-    if (panel) {{
-        const headerH = (document.querySelector('.site-header') || {{ offsetHeight: 0 }}).offsetHeight;
-        const targetY = panel.getBoundingClientRect().top + window.scrollY - headerH - 14;
-        window.scrollTo({{ top: targetY, behavior: 'smooth' }});
-    }}
-    if (status === 'stress') {{
-        setTimeout(() => {{
-            document.querySelectorAll('.card-stress').forEach(card => {{
-                card.classList.remove('blink-alert');
-                void card.offsetWidth;
-                card.classList.add('blink-alert');
-            }});
-        }}, 1000);
-    }}
-}}
-
-// Main history chart
-const chartData = {chart_data};
-
-// Three-way split: confirmed (solid), provisional (dashed, Avance Estimado --
-// full coverage but tourism was forward-filled), and estimated (dashed,
-// Índice estimado -- renormalized partial-coverage display, anywhere in the
-// series). A dashed point is drawn if it IS that type or sits next to one on
-// EITHER side, so every dashed run joins the solid line at both ends and an
-// estimated month wedged between two real months no longer leaves a hole.
-// The old estimated bridge looked only one step back, which is what tore the
-// line at single-indicator gaps like Ago 2019, all of 2022, and Oct 2025.
-const _adjacent = (flags, i) => (i - 1 >= 0 && flags[i - 1]) || (i + 1 < flags.length && flags[i + 1]);
-const confirmedValues = chartData.values.map((v, i) => (chartData.provisional[i] || chartData.estimated[i]) ? null : v);
-const provisionalValues = chartData.values.map((v, i) => {{
-    if (chartData.provisional[i]) return v;
-    // bridge into adjacent provisional runs, but never claim an estimated point
-    if (!chartData.estimated[i] && _adjacent(chartData.provisional, i)) return v;
-    return null;
-}});
-const estimatedValues = chartData.values.map((v, i) => {{
-    if (chartData.estimated[i]) return v;
-    if (_adjacent(chartData.estimated, i)) return v;
-    return null;
-}});
-// These mirror the currently-visible slice so the tooltip callback always
-// reads the right element. applyRange keeps them in sync.
-let activeEstimated = chartData.estimated;
-let activeProvisional = chartData.provisional;
-let activeCoverageN = chartData.coverageN;
-// Mirror the visible slice's raw values/labels for the docked month gauge.
-let activeValues = chartData.values;
-let activeLabels = chartData.labels;
-// Point radius scaled by coverage confidence: thin-coverage months render
-// as smaller points, alongside their already-lighter color, so visual
-// weight tracks how much of the index was actually available that month.
-const MIN_POINT_R = 1.5, MAX_POINT_R = 3;
-const estimatedRadii = chartData.pointAlpha.map(a => MIN_POINT_R + (MAX_POINT_R - MIN_POINT_R) * a);
-// Dark-theme point palette: the navy rgba points vanish on the near-black bg,
-// so swap to bright-blue/red equivalents while preserving each point's alpha.
-const darkPointColors = chartData.colors.map(c => c.replace('rgba(0,45,98', 'rgba(93,169,240').replace('rgba(206,17,38', 'rgba(255,107,107'));
-let activePointColors = chartData.colors;
-let currentRangeMonths = 36;
-
-const ctx = document.getElementById('scoreChart').getContext('2d');
-const scoreChart = new Chart(ctx, {{
-    type: 'line',
-    data: {{
-        labels: chartData.labels,
-        datasets: [
-            {{
-                label: 'Índice de Vulnerabilidad',
-                data: confirmedValues,
-                borderColor: '#002D62',
-                backgroundColor: 'rgba(0,45,98,0.13)',
-                borderWidth: 2,
-                pointBackgroundColor: chartData.colors,
-                pointBorderColor: chartData.colors,
-                pointRadius: 3,
-                pointHoverRadius: 6,
-                fill: true,
-                tension: 0.3,
-                spanGaps: false
-            }},
-            {{
-                label: 'Avance Estimado',
-                data: provisionalValues,
-                borderColor: '#002D62',
-                backgroundColor: 'transparent',
-                borderWidth: 2,
-                borderDash: [6, 4],
-                pointBackgroundColor: 'rgba(0,45,98,0.4)',
-                pointBorderColor: 'rgba(0,45,98,0.4)',
-                pointRadius: 3,
-                pointHoverRadius: 6,
-                fill: false,
-                tension: 0.3,
-                spanGaps: false
-            }},
-            {{
-                label: 'Índice Estimado (histórico)',
-                data: estimatedValues,
-                borderColor: '#002D62',
-                backgroundColor: 'transparent',
-                borderWidth: 2,
-                borderDash: [3, 5],
-                pointBackgroundColor: chartData.colors,
-                pointBorderColor: chartData.colors,
-                pointRadius: estimatedRadii,
-                pointHoverRadius: 5,
-                fill: false,
-                tension: 0.3,
-                spanGaps: false
-            }}
-        ]
-    }},
-    options: {{
-        responsive: true, maintainAspectRatio: false,
-        interaction: {{ intersect: false, mode: 'index' }},
-        plugins: {{
-            legend: {{ display: false }},
-            tooltip: {{
-                backgroundColor: '#0A0A0A', titleColor: '#fff', bodyColor: '#ccc', padding: 12, displayColors: false,
-                callbacks: {{
-                    label: c => {{
-                        const v = c.parsed.y;
-                        if (v === null) return null;
-                        const isEstimated = activeEstimated[c.dataIndex];
-                        const isProvisional = activeProvisional[c.dataIndex];
-                        if (isEstimated) {{
-                            const n = activeCoverageN[c.dataIndex];
-                            return `Índice estimado: ${{v}} / 100 (${{n}} de 12 indicadores)`;
-                        }}
-                        if (isProvisional) return `Índice: ${{v}} / 100 (Avance Estimado)`;
-                        return `Índice: ${{v}} / 100`;
-                    }},
-                    filter: item => item.parsed.y !== null
-                }}
-            }},
-            zoom: {{ zoom: {{ wheel: {{ enabled: true }}, pinch: {{ enabled: true }}, mode: 'x' }}, pan: {{ enabled: true, mode: 'x', touch: false }} }}
-        }},
-        scales: {{
-            x: {{ grid: {{ color: 'rgba(0,0,0,0.05)' }}, ticks: {{ font: {{ family: 'IBM Plex Mono', size: 11 }}, color: '#555555', maxTicksLimit: window.innerWidth < 640 ? 6 : 14, maxRotation: 45 }} }},
-            y: {{ min: 0, max: 100, grid: {{ color: 'rgba(0,0,0,0.05)' }}, ticks: {{ font: {{ family: 'IBM Plex Mono', size: 11 }}, color: '#555555', stepSize: 25, callback: v => v + '/100' }} }}
-        }}
-    }}
-}});
-
-// Dashed alert-threshold line + label
-const originalDraw = scoreChart.draw.bind(scoreChart);
-scoreChart.draw = function() {{
-    originalDraw();
-    const y = scoreChart.scales.y.getPixelForValue({HIGH_STRESS_THRESHOLD});
-    const c2 = scoreChart.ctx;
-    c2.save(); c2.beginPath();
-    c2.moveTo(scoreChart.scales.x.left, y); c2.lineTo(scoreChart.scales.x.right, y);
-    const darkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
-    c2.strokeStyle = darkTheme ? 'rgba(255,107,107,0.55)' : 'rgba(206,17,38,0.4)'; c2.lineWidth = 1; c2.setLineDash([5,5]); c2.stroke();
-    c2.setLineDash([]); c2.fillStyle = darkTheme ? 'rgba(255,128,140,0.9)' : 'rgba(206,17,38,0.85)'; c2.font = '600 10px "IBM Plex Mono", monospace';
-    c2.textAlign = 'right'; c2.fillText('Umbral de alerta ({HIGH_STRESS_THRESHOLD})', scoreChart.scales.x.right - 6, y - 6);
-    c2.restore();
-}};
-
-function applyRange(months, btn) {{
-    document.querySelectorAll('.chart-btn').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
-    if (scoreChart.resetZoom) scoreChart.resetZoom();
-    currentRangeMonths = months;
-    const n = months || chartData.labels.length;
-    const slicedLabels = chartData.labels.slice(-n);
-    const slicedConfirmed = confirmedValues.slice(-n);
-    const slicedProvisional = provisionalValues.slice(-n);
-    const slicedEstimated = estimatedValues.slice(-n);
-    const slicedColors = activePointColors.slice(-n);
-    const slicedRadii = estimatedRadii.slice(-n);
-    // Keep tooltip lookup arrays aligned with the visible slice
-    activeEstimated = chartData.estimated.slice(-n);
-    activeProvisional = chartData.provisional.slice(-n);
-    activeCoverageN = chartData.coverageN.slice(-n);
-    activeValues = chartData.values.slice(-n);
-    activeLabels = chartData.labels.slice(-n);
-    scoreChart.data.labels = slicedLabels;
-    scoreChart.data.datasets[0].data = slicedConfirmed;
-    scoreChart.data.datasets[0].pointBackgroundColor = slicedColors;
-    scoreChart.data.datasets[0].pointBorderColor = slicedColors;
-    scoreChart.data.datasets[1].data = slicedProvisional;
-    scoreChart.data.datasets[2].data = slicedEstimated;
-    scoreChart.data.datasets[2].pointBackgroundColor = slicedColors;
-    scoreChart.data.datasets[2].pointBorderColor = slicedColors;
-    scoreChart.data.datasets[2].pointRadius = slicedRadii;
-    scoreChart.update();
-    if (window.__gaugeReset) window.__gaugeReset();
-}}
-document.querySelectorAll('.chart-btn').forEach(b => b.addEventListener('click', () => applyRange(parseInt(b.dataset.range, 10), b)));
-(function() {{ const def = document.querySelector('.chart-btn[data-range="36"]'); applyRange(36, def); }})();
-// Double-click anywhere on the chart to undo wheel/pinch zoom
-scoreChart.canvas.addEventListener('dblclick', () => {{ if (scoreChart.resetZoom) scoreChart.resetZoom(); }});
-
-// ---- Month gauge docked beside the chart (updates on hover, defaults to latest) ----
-(function() {{
-    var NS = 'http://www.w3.org/2000/svg';
-    var cx = 160, cy = 150, r = 118, sw = 15;
-    var V_MOD = {MODERATE_STRESS_THRESHOLD:.1f}, V_HIGH = {HIGH_STRESS_THRESHOLD:.1f};
-    function ang(v) {{ return (180 - v * 1.8) * Math.PI / 180; }}
-    function pt(v, rad) {{ var a = ang(v); return [cx + rad * Math.cos(a), cy - rad * Math.sin(a)]; }}
-    function arcPath(v1, v2, rad) {{ var p1 = pt(v1, rad), p2 = pt(v2, rad); return 'M' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2) + ' A' + rad + ' ' + rad + ' 0 0 1 ' + p2[0].toFixed(2) + ' ' + p2[1].toFixed(2); }}
-    function mk(name, attrs) {{ var e = document.createElementNS(NS, name); for (var k in attrs) {{ e.setAttribute(k, attrs[k]); }} return e; }}
-    function zoneOf(v) {{
-        if (v >= V_HIGH) return {{ label: 'Alerta', varName: '--red' }};
-        if (v >= V_MOD) return {{ label: 'Moderado', varName: '--blue' }};
-        return {{ label: 'Normal', varName: '--black' }};
-    }}
-    var svg = document.getElementById('gaugeC');
-    if (!svg) return;
-    var zones = svg.querySelector('.cg-zones');
-    var overlay = svg.querySelector('.cg-overlay');
-    [[0.6, V_MOD - 0.4, '--blue-soft'], [V_MOD + 0.4, V_HIGH - 0.4, '--blue'], [V_HIGH + 0.4, 99.4, '--red']].forEach(function(z) {{
-        zones.appendChild(mk('path', {{ 'class': 'cg-zone', d: arcPath(z[0], z[1], r), style: 'stroke:var(' + z[2] + ');stroke-width:' + sw }}));
-    }});
-    var z0 = pt(0, r), z1 = pt(100, r);
-    var t0 = mk('text', {{ 'class': 'cg-end-label', x: z0[0].toFixed(2), y: (z0[1] + 18).toFixed(2), 'text-anchor': 'middle' }}); t0.textContent = '0'; zones.appendChild(t0);
-    var t1 = mk('text', {{ 'class': 'cg-end-label', x: z1[0].toFixed(2), y: (z1[1] + 18).toFixed(2), 'text-anchor': 'middle' }}); t1.textContent = '100'; zones.appendChild(t1);
-    var elMonth = document.getElementById('cgMonth');
-    var elStatus = document.getElementById('cgStatus');
-    var elNote = document.getElementById('cgNote');
-    function render(idx) {{
-        var v = activeValues[idx];
-        if (v == null) return;
-        var z = zoneOf(v);
-        overlay.textContent = '';
-        var m = pt(v, r);
-        overlay.appendChild(mk('rect', {{ 'class': 'cg-marker', x: -8, y: -8, width: 16, height: 16, rx: 2, transform: 'translate(' + m[0].toFixed(2) + ',' + m[1].toFixed(2) + ') rotate(45)' }}));
-        var val = mk('text', {{ 'class': 'cg-val', x: cx, y: cy - 8, 'text-anchor': 'middle', style: 'fill:var(' + z.varName + ')' }}); val.textContent = v.toFixed(1); overlay.appendChild(val);
-        var den = mk('text', {{ 'class': 'cg-denom', x: cx, y: cy + 13, 'text-anchor': 'middle' }}); den.textContent = '/ 100'; overlay.appendChild(den);
-        elMonth.textContent = activeLabels[idx];
-        elStatus.textContent = z.label;
-        elStatus.style.color = 'var(' + (z.varName === '--black' ? '--gray-600' : z.varName) + ')';
-        if (activeEstimated[idx]) {{ elNote.textContent = activeCoverageN[idx] + ' de 12 indicadores'; }}
-        else if (activeProvisional[idx]) {{ elNote.textContent = 'Avance estimado'; }}
-        else {{ elNote.textContent = ''; }}
-    }}
-    window.__gaugeReset = function() {{ render(activeValues.length - 1); }};
-    scoreChart.options.onHover = function(e, els) {{ if (els && els.length) {{ render(els[0].index); }} }};
-    scoreChart.canvas.addEventListener('mouseleave', function() {{ window.__gaugeReset(); }});
-    window.__gaugeReset();
-}})();
-
-// ---- Draggable divider: resize chart vs gauge (drag left = default width, drag right hides the gauge) ----
-(function() {{
-    var divider = document.getElementById('chartDivider');
-    var panel = document.querySelector('.chart-gauge-panel');
-    if (!divider || !panel) return;
-    var DEFAULT_W = 232, MIN_W = 0, STEP = 24;
-    var gaugeW = DEFAULT_W, dragging = false, startX = 0, startW = DEFAULT_W, raf = null;
-    function scheduleResize() {{ if (raf) return; raf = requestAnimationFrame(function() {{ raf = null; if (scoreChart && scoreChart.resize) scoreChart.resize(); }}); }}
-    function setW(w) {{ gaugeW = Math.max(MIN_W, Math.min(DEFAULT_W, w)); panel.style.setProperty('--gauge-w', gaugeW + 'px'); scheduleResize(); }}
-    function isMobile() {{ return window.matchMedia('(max-width: 720px)').matches; }}
-    function startDrag(clientX) {{ dragging = true; startX = clientX; startW = gaugeW; divider.classList.add('dragging'); document.body.style.userSelect = 'none'; }}
-    function moveDrag(clientX) {{ if (!dragging) return; setW(startW - (clientX - startX)); }}
-    function endDrag() {{ if (!dragging) return; dragging = false; divider.classList.remove('dragging'); document.body.style.userSelect = ''; }}
-    divider.addEventListener('mousedown', function(e) {{ if (isMobile()) return; startDrag(e.clientX); e.preventDefault(); }});
-    window.addEventListener('mousemove', function(e) {{ moveDrag(e.clientX); }});
-    window.addEventListener('mouseup', endDrag);
-    divider.addEventListener('touchstart', function(e) {{ if (isMobile()) return; startDrag(e.touches[0].clientX); }}, {{ passive: true }});
-    window.addEventListener('touchmove', function(e) {{ if (dragging) moveDrag(e.touches[0].clientX); }}, {{ passive: true }});
-    window.addEventListener('touchend', endDrag);
-    divider.addEventListener('keydown', function(e) {{
-        if (e.key === 'ArrowLeft') {{ setW(gaugeW + STEP); e.preventDefault(); }}
-        else if (e.key === 'ArrowRight') {{ setW(gaugeW - STEP); e.preventDefault(); }}
-    }});
-}})();
-
-// Re-fit chart once the IBM Plex Mono webfont loads. Chart.js renders before the
-// font is ready, measures axis-label widths with the fallback font, under-allocates,
-// then clips the first character ("100/100" -> "00/100") when the wider font swaps in.
-// Busting the cached label measurements and updating forces a correct re-measure.
-if (document.fonts && document.fonts.ready) {{
-    document.fonts.ready.then(function() {{
-        Object.keys(scoreChart.scales).forEach(function(k) {{
-            scoreChart.scales[k]._longestTextCache = {{}};
-            scoreChart.scales[k]._labelSizes = null;
-        }});
-        scoreChart.update();
-    }});
-}}
-
-// ── CLIMA BUTTON SVG PATH ──
-(function() {{
-    var btn = document.querySelector('.nav-link--clima');
-    var path = document.getElementById('climaRect');
-    if (!btn || !path) return;
-    function sizePath() {{
-        var w = btn.offsetWidth;
-        var h = btn.offsetHeight;
-        var r = 14; 
-        
-        // Draw open path matching the pill shape. Doesn't close (no Z), preventing dash wrapping.
-        var d = 'M ' + (r+1) + ',1 ' +
-                'H ' + (w-r-1) + ' ' +
-                'A ' + r + ',' + r + ' 0 0 1 ' + (w-1) + ',' + (r+1) + ' ' +
-                'V ' + (h-r-1) + ' ' +
-                'A ' + r + ',' + r + ' 0 0 1 ' + (w-r-1) + ',' + (h-1) + ' ' +
-                'H ' + (r+1) + ' ' +
-                'A ' + r + ',' + r + ' 0 0 1 1,' + (h-r-1) + ' ' +
-                'V ' + (r+1) + ' ' +
-                'A ' + r + ',' + r + ' 0 0 1 ' + (r+1) + ',1';
-        
-        path.setAttribute('d', d);
-        
-        var length = path.getTotalLength();
-        if (!length) length = 2 * (w + h);
-        
-        var dash = 80;
-        var gap = length + 20;
-        
-        path.setAttribute('stroke-dasharray', dash + ' ' + gap);
-        
-        var offsetHidden = dash + 2;
-        var offsetHover = -(length + 2);
-        
-        // Disable transition briefly to avoid sweep-in animation on load
-        path.style.transition = 'none';
-        path.style.strokeDashoffset = offsetHidden;
-        
-        // Force reflow
-        path.getBoundingClientRect();
-        
-        // Restore transition
-        path.style.transition = 'stroke-dashoffset .9s ease-in-out';
-        
-        btn.onmouseenter = function() {{
-            path.style.strokeDashoffset = offsetHover;
-        }};
-        btn.onmouseleave = function() {{
-            path.style.strokeDashoffset = offsetHidden;
-        }};
-    }}
-    setTimeout(sizePath, 50);
-    window.addEventListener('resize', sizePath);
-}})();
-
-// ── NAV METRO LINE ──
-(function() {{
-    var cluster = document.getElementById('navCluster');
-    var svg = document.getElementById('navMetro');
-    var track = document.getElementById('metroTrack');
-    var fill = document.getElementById('metroFillLine');
-    var grad = document.getElementById('metroFill');
-    var nodeGroup = document.getElementById('metroNodes');
-    if (!cluster || !svg || !track || !fill || !nodeGroup) return;
-
-    var links = Array.from(cluster.querySelectorAll('.nav-link'));
-    var sections = links.map(function(l) {{
-        var id = (l.getAttribute('href') || '').slice(1);
-        return id ? document.getElementById(id) : null;
-    }});
-    if (!links.length) return;
-
-    var Y = 7, NODE_R = 3;
-    var isClima = links.map(function(l) {{ return l.classList.contains('nav-link--clima'); }});
-    var nodeEls = [];
-    var lastActive = -1;
-
-    // Keep the active nav link in view: horizontally scroll the nav's scroll container
-    // so the current section's link is centered as the page scrolls. The scrollable
-    // element differs by page (.nav-labels when flattened, else .header-nav), so walk up
-    // from the link to find the nearest horizontally-scrollable ancestor. scrollTo on
-    // that element only -- never scrollIntoView, which would also move the page vertically.
-    function revealActive(idx) {{
-        if (idx < 0 || idx >= links.length) return;
-        var link = links[idx];
-        var sc = link.parentElement;
-        var stop = cluster.parentElement;
-        while (sc && sc !== stop && sc.scrollWidth <= sc.clientWidth + 1) {{ sc = sc.parentElement; }}
-        if (!sc || sc === stop || sc.scrollWidth <= sc.clientWidth + 1) return;
-        var sRect = sc.getBoundingClientRect();
-        var lRect = link.getBoundingClientRect();
-        var delta = (lRect.left - sRect.left) - (sc.clientWidth - lRect.width) / 2;
-        sc.scrollTo({{ left: sc.scrollLeft + delta, behavior: 'smooth' }});
-    }}
-
-    function docTop(el) {{ return el.getBoundingClientRect().top + window.pageYOffset; }}
-    function centerOf(el) {{
-        var c = cluster.getBoundingClientRect();
-        var r = el.getBoundingClientRect();
-        return r.left - c.left + r.width / 2;
-    }}
-
-    function buildNodes() {{
-        nodeGroup.innerHTML = '';
-        nodeEls = [];
-        links.forEach(function() {{
-            var nd = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-            nd.setAttribute('cy', Y);
-            nd.setAttribute('r', NODE_R);
-            nd.setAttribute('fill', '#fff');
-            nd.setAttribute('stroke', '#E0E0E0');
-            nd.setAttribute('stroke-width', 1.5);
-            nd.style.transition = 'fill .25s ease, stroke .25s ease, r .2s ease';
-            nodeGroup.appendChild(nd);
-            nodeEls.push(nd);
-        }});
-    }}
-
-    function layout() {{
-        var c = cluster.getBoundingClientRect();
-        svg.setAttribute('viewBox', '0 0 ' + c.width + ' 14');
-        var first = centerOf(links[0]);
-        var last = centerOf(links[links.length - 1]);
-        track.setAttribute('x1', first); track.setAttribute('x2', last);
-        grad.setAttribute('x1', first); grad.setAttribute('x2', last);
-        nodeEls.forEach(function(nd, i) {{ nd.setAttribute('cx', centerOf(links[i])); }});
-    }}
-
-    function update() {{
-        if (!nodeEls.length) return;
-        var scrollY = window.pageYOffset;
-        var trig = window.innerHeight * 0.3;
-        var n = sections.length;
-        var activeIdx = 0;
-        for (var i = 0; i < n; i++) {{
-            if (sections[i] && (docTop(sections[i]) - trig) <= scrollY) activeIdx = i;
-        }}
-        var first = centerOf(links[0]);
-        var last = centerOf(links[links.length - 1]);
-        var targetX;
-        if (activeIdx >= n - 1 || !sections[activeIdx + 1]) {{
-            targetX = last;
-        }} else {{
-            var a = docTop(sections[activeIdx]) - trig;
-            var b = docTop(sections[activeIdx + 1]) - trig;
-            var p = Math.max(0, Math.min(1, (scrollY - a) / Math.max(1, b - a)));
-            var fromX = centerOf(links[activeIdx]);
-            var toX = centerOf(links[activeIdx + 1]);
-            targetX = fromX + (toX - fromX) * p;
-        }}
-        fill.setAttribute('x1', first);
-        fill.setAttribute('x2', targetX);
-        links.forEach(function(link, i) {{
-            link.classList.toggle('active', i === activeIdx);
-            var nd = nodeEls[i];
-            if (!nd) return;
-            if (i < activeIdx) {{
-                nd.setAttribute('fill', isClima[i] ? '#0373fc' : '#002D62');
-                nd.setAttribute('stroke', isClima[i] ? '#0373fc' : '#002D62');
-                nd.setAttribute('r', NODE_R);
-            }} else if (i === activeIdx) {{
-                nd.setAttribute('fill', isClima[i] ? '#0373fc' : '#4A90D9');
-                nd.setAttribute('stroke', isClima[i] ? '#0373fc' : '#4A90D9');
-                nd.setAttribute('r', NODE_R + 1.5);
-            }} else {{
-                nd.setAttribute('fill', '#fff');
-                nd.setAttribute('stroke', '#E0E0E0');
-                nd.setAttribute('r', NODE_R);
-            }}
-        }});
-        if (activeIdx !== lastActive) {{ lastActive = activeIdx; revealActive(activeIdx); }}
-    }}
-
-    function refresh() {{ buildNodes(); layout(); update(); }}
-    setTimeout(refresh, 120);
-    window.addEventListener('load', refresh);
-    window.addEventListener('scroll', update, {{ passive: true }});
-    window.addEventListener('resize', function() {{ layout(); update(); }}, {{ passive: true }});
-}})();
-
-// ── DARK MODE TOGGLE ──
-(function() {{
-    var LS_KEY = 'dr-ei-theme';
-    var btn = document.getElementById('themeToggle');
-    if (!btn) return;
-    btn.addEventListener('click', function() {{
-        var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        var next = isDark ? 'light' : 'dark';
-        document.documentElement.setAttribute('data-theme', next);
-        localStorage.setItem(LS_KEY, next);
-        updateChartsDark(!isDark);
-        syncHeroVideos(!isDark);
-    }});
-    // Play only the visible theme's video and pause the hidden one (it otherwise
-    // keeps downloading/decoding); pause both under prefers-reduced-motion.
-    function syncHeroVideos(isDark) {{
-        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        var show = document.querySelector(isDark ? '.hero-video--dark' : '.hero-video--light');
-        var hide = document.querySelector(isDark ? '.hero-video--light' : '.hero-video--dark');
-        if (hide) hide.pause();
-        if (!show) return;
-        if (reduced) {{ show.pause(); return; }}
-        var p = show.play();
-        if (p && p.catch) p.catch(function() {{}});
-    }}
-    function updateChartsDark(isDark) {{
-        if (typeof Chart === 'undefined') return;
-        var gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)';
-        var tickColor = isDark ? '#7A7A7A' : '#555555';
-        // Brighten the navy line (#002D62) in dark mode for contrast on the near-black bg.
-        var lineColor = isDark ? '#5DA9F0' : '#002D62';
-        var fillColor = isDark ? 'rgba(93,169,240,0.10)' : 'rgba(0,45,98,0.13)';
-        Object.values(Chart.instances).forEach(function(ch) {{
-            (ch.data && ch.data.datasets ? ch.data.datasets : []).forEach(function(ds) {{
-                ds.borderColor = lineColor;
-                if (ds.fill) ds.backgroundColor = fillColor;
-                // Sparkline end dots use a scalar point color; arrays (score chart) are handled below.
-                if (ds.pointBackgroundColor && !Array.isArray(ds.pointBackgroundColor)) {{ ds.pointBackgroundColor = lineColor; ds.pointBorderColor = lineColor; }}
-            }});
-            if (ch.options.scales) {{
-                ['x','y'].forEach(function(ax) {{
-                    var s = ch.options.scales[ax]; if (!s) return;
-                    if (s.grid) s.grid.color = gridColor;
-                    if (s.ticks) s.ticks.color = tickColor;
-                }});
-            }}
-            ch.update('none');
-        }});
-        // Score-chart per-point palette: swap the navy/red rgba arrays for their
-        // dark-bg equivalents, preserving the per-month alpha (coverage) encoding.
-        activePointColors = isDark ? darkPointColors : chartData.colors;
-        var nVis = currentRangeMonths || chartData.labels.length;
-        var slicedPts = activePointColors.slice(-nVis);
-        scoreChart.data.datasets[0].pointBackgroundColor = slicedPts;
-        scoreChart.data.datasets[0].pointBorderColor = slicedPts;
-        scoreChart.data.datasets[2].pointBackgroundColor = slicedPts;
-        scoreChart.data.datasets[2].pointBorderColor = slicedPts;
-        var provPt = isDark ? 'rgba(93,169,240,0.45)' : 'rgba(0,45,98,0.4)';
-        scoreChart.data.datasets[1].pointBackgroundColor = provPt;
-        scoreChart.data.datasets[1].pointBorderColor = provPt;
-        scoreChart.update('none');
-    }}
-    var startDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    if (startDark) updateChartsDark(true);
-    syncHeroVideos(startDark);
-}})();
-</script>
-
+{script}</script>
 </body>
 </html>"""
 
-
-# ── Writer ─────────────────────────────────────────────────────────────────────
 
 def write_site(results: dict, output_path: str = "docs/index.html") -> Path:
     path = Path(output_path)
