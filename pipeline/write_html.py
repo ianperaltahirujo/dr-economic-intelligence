@@ -425,7 +425,7 @@ def build_context_cards(results: dict) -> str:
                 [("Deuda Interna Neta", f"${val_int:,.0f}M"), ("Como % del PIB", f"{val_pct_gdp:.1f}%")],
                 "Deuda consolidada del sector público dominicano. La deuda externa representa el principal componente y genera exposición al riesgo cambiario. Fuente: BCRD (trimestral)."))
 
-    # 3. Turismo. No trend lines: these lines showed no movement.
+    # 3. Turismo. No trend lines, by request: these lines showed no movement.
     if not tourism_spend.empty or not tourism_fiscal.empty:
         lines, stats = [], []
         if not tourism_spend.empty:
@@ -808,6 +808,7 @@ tr.detail[hidden] {{ display: table-row !important; }}
       <p><b>Vigilancia.</b> Supera 0.75 desviaciones estándar en dirección de estrés, sin llegar a alerta. Requiere seguimiento.</p>
       <p><b>Normal.</b> Dentro de su rango habitual reciente. No representa riesgo inmediato.</p>
       <p class="wide"><b>Límites fijos.</b> También marcan alerta, sin importar su historia: inflación desde {ipc_limit:g}%, tasa de cambio desde {dop_limit:g}, confianza del consumidor de EE.UU. en {sentiment_limit:g} o menos, y un cambio de {GAS_MOM_THRESHOLD_DOP:g} DOP o más en un mes, al alza o a la baja, en la gasolina premium. En esos casos el indicador cuenta como presión máxima.</p>
+      <p class="wide"><b>Gasto turístico:</b> es el promedio anual que publica el BCRD. El del año en curso es preliminar, puede revisarse y solo cubre los trimestres publicados. Los meses posteriores repiten la última cifra, hasta seis meses, y se marcan como Avance Estimado.</p>
       <p class="wide"><b>Z-score:</b> desviaciones estándar respecto al promedio reciente, que es el de los últimos 3 años (5 para inflación y tasa de cambio). La línea central de cada barra señala ese promedio. <b>Peso:</b> contribución porcentual del indicador al índice total.</p>
     </div>
   </section>

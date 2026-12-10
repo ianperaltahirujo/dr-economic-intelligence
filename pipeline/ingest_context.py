@@ -19,6 +19,7 @@ Usage:
 
 import os
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -184,7 +185,10 @@ def load_tourism_spending(path: str = "data/raw/turismo_gasto_estadia.xls") -> p
     Col 0 = period (year int or 't1'-'t4'), Col 1 = daily spending (USD), Col 2 = avg stay (nights)
     Annual rows give the yearly average; quarterly rows give sub-annual detail.
 
-    We use annual figures and forward-fill to monthly frequency.
+    We use annual figures and forward-fill to monthly frequency. The year in
+    progress is labelled with an asterisk (e.g. '2026*', preliminary) and its
+    figure is the running average of the quarters published so far, so it is
+    applied only through the last published quarter, never to later months.
     Note: daily spending (USD/day) x avg stay (nights) = total spend per visitor.
 
     Returns:
@@ -197,38 +201,43 @@ def load_tourism_spending(path: str = "data/raw/turismo_gasto_estadia.xls") -> p
         return pd.DataFrame()
 
     try:
-        raw = pd.read_excel(path, sheet_name="1993 - 2026", header=None)
+        # Single sheet named after its year range, which changes every January.
+        raw = pd.read_excel(path, sheet_name=0, header=None)
     except Exception as e:
         print(f"  ERROR reading tourism spending file: {e}")
         return pd.DataFrame()
 
     records = []
     current_year = None
+    last_quarter = {}     # year -> latest quarter (1-4) with a published value
+    preliminary = set()   # years labelled with an asterisk
 
-    for idx, row in raw.iterrows():
+    for _, row in raw.iterrows():
         cell_0 = str(row.iloc[0]).strip() if pd.notna(row.iloc[0]) else ""
 
-        # Detect year row — appears as plain integer e.g. 1993, 2025
-        try:
-            year_val = int(float(cell_0))
-            if 1990 <= year_val <= 2030:
-                current_year = year_val
-                # The annual average value is on the same row as the year
-                spending = row.iloc[1]
-                avg_stay = row.iloc[2]
-                if pd.notna(spending) and current_year is not None:
-                    date = pd.Timestamp(year=current_year, month=1, day=1)
-                    records.append({
-                        "date":                  date,
-                        "tourism_daily_spend_usd": float(spending),
-                        "tourism_avg_stay_nights": float(avg_stay) if pd.notna(avg_stay) else np.nan,
-                    })
-                continue
-        except (ValueError, TypeError):
-            pass
+        # Year row, e.g. 1993, 2025 or "2026*". The annual figure is on the same row.
+        year_match = re.fullmatch(r"((?:19|20)\d{2})(?:\.0)?\s*(\*?)", cell_0)
+        if year_match:
+            current_year = int(year_match.group(1))
+            if year_match.group(2):
+                preliminary.add(current_year)
+            spending, avg_stay = row.iloc[1], row.iloc[2]
+            if pd.notna(spending):
+                records.append({
+                    "date":                    pd.Timestamp(year=current_year, month=1, day=1),
+                    "tourism_daily_spend_usd": float(spending),
+                    "tourism_avg_stay_nights": float(avg_stay) if pd.notna(avg_stay) else np.nan,
+                })
+            continue
 
-        # Skip quarterly sub-rows (t1, t2, t3, t4) and header rows
-        # We only use annual averages for simplicity
+        # Quarter rows (t1-t4) only tell us how far the year's figure reaches.
+        quarter_match = re.fullmatch(r"t([1-4])", cell_0.lower())
+        if quarter_match and current_year is not None and pd.notna(row.iloc[1]):
+            last_quarter[current_year] = max(last_quarter.get(current_year, 0), int(quarter_match.group(1)))
+
+    # A preliminary year with no published quarter has nothing we can date.
+    records = [r for r in records
+               if not (r["date"].year in preliminary and r["date"].year not in last_quarter)]
 
     if not records:
         print("  WARNING: No records parsed from tourism spending file.")
@@ -238,10 +247,11 @@ def load_tourism_spending(path: str = "data/raw/turismo_gasto_estadia.xls") -> p
     df_annual = pd.DataFrame(records).set_index("date").sort_index()
     df_annual = df_annual[~df_annual.index.duplicated(keep="last")]
 
-    # Forward-fill annual values to monthly frequency
+    # Forward-fill annual values to monthly frequency, through the last published quarter
+    final_year = df_annual.index.max().year
     monthly_idx = pd.date_range(
         start=df_annual.index.min(),
-        end=df_annual.index.max() + pd.DateOffset(months=11),
+        end=pd.Timestamp(year=final_year, month=3 * last_quarter.get(final_year, 4), day=1),
         freq="MS"
     )
     df_monthly = df_annual.reindex(monthly_idx).ffill()
@@ -251,9 +261,46 @@ def load_tourism_spending(path: str = "data/raw/turismo_gasto_estadia.xls") -> p
     return df_monthly
 
 
+_MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+                "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _parse_monthly_fiscal(path: str) -> list:
+    """Monthly tourism revenue (RD$ millions) from every sheet whose name carries a year."""
+    records = []
+    try:
+        workbook = pd.ExcelFile(path)
+        for sheet in workbook.sheet_names:
+            year_match = re.search(r"20\d{2}", sheet)
+            if not year_match:
+                continue
+            raw = workbook.parse(sheet, header=None)
+            month_cols, total_row = {}, None
+            for _, row in raw.iterrows():
+                labels = {col: str(v).strip().lower() for col, v in enumerate(row) if pd.notna(v)}
+                if not month_cols:
+                    month_cols = {col: _MONTH_NAMES.index(v) + 1 for col, v in labels.items() if v in _MONTH_NAMES}
+                if "total" in labels.values():
+                    total_row = row
+                    break
+            if not month_cols or total_row is None:
+                print(f"  ERROR reading monthly fiscal sheet '{sheet}': month header or TOTAL row not found")
+                continue
+            for col, month in month_cols.items():
+                value = pd.to_numeric(total_row.iloc[col], errors="coerce")
+                if pd.notna(value) and value > 0:
+                    records.append({"date": pd.Timestamp(year=int(year_match.group(0)), month=month, day=1),
+                                    "tourism_fiscal_rdm": float(value) / 1_000_000})
+    except Exception as e:
+        print(f"  ERROR reading monthly fiscal file: {e}")
+    if not records:
+        print("  ERROR reading monthly fiscal file: no monthly figures found")
+    return records
+
+
 def load_tourism_fiscal(
     path_hist:  str = "data/raw/turismo_fiscal.xls",
-    path_2026:  str = "data/raw/turismo_fiscal_mensual.xlsx",
+    path_monthly: str = "data/raw/turismo_fiscal_mensual.xlsx",
 ) -> pd.DataFrame:
     """
     Parse fiscal revenue from tourism (tax receipts from the DR treasury).
@@ -264,9 +311,9 @@ def load_tourism_fiscal(
         Units vary: early sheets in miles de RD$, later in RD$.
 
     Current year file (turismo_fiscal_mensual.xlsx):
-        Sheet 'Ene-Mar 2026'. Wide: months as columns (Enero=col2, Febrero=col3, Marzo=col4).
-        TOTAL row is at row index 16 (0-based).
-        Units: RD$ (not thousands).
+        Sheet named for the period covered, e.g. 'Ene-Jun 2026', so it is
+        renamed as months are added. Wide: a header row of month names and a
+        TOTAL row, both found by label. Units: RD$ (not thousands).
 
     Returns:
         DataFrame with DatetimeIndex, column:
@@ -364,30 +411,9 @@ def load_tourism_fiscal(
         except Exception as e:
             print(f"  ERROR reading historical fiscal file: {e}")
 
-    # ── 2026 file: monthly data, wide format ──
-    if Path(path_2026).exists():
-        try:
-            raw = pd.read_excel(path_2026, sheet_name="Ene-Mar 2026", header=None)
-
-            # TOTAL is at row 16, months are cols 2 (Enero), 3 (Febrero), 4 (Marzo)
-            total_row = raw.iloc[16]
-
-            month_cols = {2: 1, 3: 2, 4: 3}  # col_idx -> month_number
-            year = 2026
-
-            for col_idx, month_num in month_cols.items():
-                val = total_row.iloc[col_idx]
-                if pd.isna(val):
-                    continue
-                try:
-                    rdm = float(val) / 1_000_000
-                    date = pd.Timestamp(year=year, month=month_num, day=1)
-                    records.append({"date": date, "tourism_fiscal_rdm": rdm})
-                except (ValueError, TypeError):
-                    continue
-
-        except Exception as e:
-            print(f"  ERROR reading 2026 fiscal file: {e}")
+    # ── Current-year file: monthly data, wide format ──
+    monthly_records = _parse_monthly_fiscal(path_monthly) if Path(path_monthly).exists() else []
+    records.extend(monthly_records)
 
     if not records:
         print("  WARNING: No tourism fiscal data loaded.")
@@ -397,15 +423,15 @@ def load_tourism_fiscal(
     df["date"] = pd.to_datetime(df["date"])
 
     # Deduplicate BEFORE any reindex -- keep last (most recent sheet wins for same year)
-    df = df.sort_values("date").drop_duplicates(subset="date", keep="last")
+    df = df.sort_values("date", kind="stable").drop_duplicates(subset="date", keep="last")
     df = df.set_index("date").sort_index()
 
-    # Forward-fill annual records to monthly frequency
-    monthly_idx = pd.date_range(
-        start=df.index.min(),
-        end=df.index.max() + pd.DateOffset(months=11),
-        freq="MS"
-    )
+    # Forward-fill annual records to monthly frequency. Real monthly data ends
+    # where it ends: only an annual figure is spread over the rest of its year.
+    last = max((r["date"] for r in monthly_records), default=None)
+    if last is None or last < df.index.max():
+        last = df.index.max() + pd.DateOffset(months=11)
+    monthly_idx = pd.date_range(start=df.index.min(), end=last, freq="MS")
     df = df.reindex(monthly_idx).ffill()
     df.index.name = "date"
 
@@ -512,7 +538,7 @@ def load_context_all(data_dir: str = "data/raw") -> dict:
     try:
         tourism_fiscal = load_tourism_fiscal(
             path_hist = str(Path(data_dir) / "turismo_fiscal.xls"),
-            path_2026 = str(Path(data_dir) / "turismo_fiscal_mensual.xlsx"),
+            path_monthly = str(Path(data_dir) / "turismo_fiscal_mensual.xlsx"),
         )
     except Exception as e:
         print(f"  ERROR loading tourism fiscal: {e}")
