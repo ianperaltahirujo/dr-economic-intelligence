@@ -27,6 +27,8 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+from pipeline.download_context_files import GAS_FILENAME, gas_price_urls
+
 load_dotenv()
 
 HEADERS = {
@@ -50,12 +52,6 @@ SPANISH_MONTHS = {
 
 # ── Gas prices (MICM) ─────────────────────────────────────────────────────────
 
-MICM_GAS_URL = (
-    "https://micm.gob.do/transparencias/datos-abiertos/"
-    "precios-de-combustibles/precios-de-combustibles-2010-2026.csv"
-)
-
-
 def load_gas_prices(path: str = None) -> pd.DataFrame:
     """
     Load weekly fuel prices from MICM and average to monthly.
@@ -77,12 +73,18 @@ def load_gas_prices(path: str = None) -> pd.DataFrame:
             raw_bytes = f.read()
     else:
         print("  Fetching gas prices from MICM...")
-        try:
-            r = requests.get(MICM_GAS_URL, headers=HEADERS, timeout=30)
-            r.raise_for_status()
-            raw_bytes = r.content
-        except Exception as e:
-            print(f"  ERROR fetching gas prices: {e}")
+        raw_bytes = None
+        for url in gas_price_urls():
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=30)
+                r.raise_for_status()
+            except Exception as e:
+                print(f"  ERROR fetching gas prices: {e}")
+                continue
+            if b"GASOLINA PREMIUM" in r.content[:2000].upper():
+                raw_bytes = r.content
+                break
+        if raw_bytes is None:
             return pd.DataFrame()
 
     # Try latin-1 encoding first (common for DR government files)
@@ -521,7 +523,7 @@ def load_context_all(data_dir: str = "data/raw") -> dict:
 
     gas = pd.DataFrame()
     try:
-        gas_path = Path(data_dir) / "precios-combustibles-2010-2026.csv"
+        gas_path = Path(data_dir) / GAS_FILENAME
         gas = load_gas_prices(str(gas_path) if gas_path.exists() else None)
     except Exception as e:
         print(f"  ERROR loading gas prices: {e}")

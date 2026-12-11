@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from pipeline.download_context_files import gas_price_urls
 from pipeline.ingest_context import load_tourism_spending, load_tourism_fiscal
 
 
@@ -60,3 +61,8 @@ class TestTourismFiscal:
         df = load_tourism_fiscal(path_hist=str(tmp_path / "absent.xls"), path_monthly=path)
         assert df.index.max() == pd.Timestamp(2026, months, 1), "monthly data must not run into future months"
         assert df["tourism_fiscal_rdm"].tolist() == [t / 1_000_000 for t in totals]
+
+
+def test_gas_file_name_follows_the_year_with_fallbacks():
+    names = [url.rsplit("/", 1)[-1] for url in gas_price_urls(2028)]
+    assert names == [f"precios-de-combustibles-2010-{y}.csv" for y in (2028, 2027, 2026)]
