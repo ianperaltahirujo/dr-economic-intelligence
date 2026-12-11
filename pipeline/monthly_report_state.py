@@ -69,3 +69,18 @@ def record_upload(state: dict, month: str, is_provisional: bool,
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(state, indent=2), encoding="utf-8")
     return state
+
+
+def months_needing_report(state: dict, scored: pd.DataFrame, score_date: pd.Timestamp) -> list:
+    """
+    Confirmed months whose Monthly Report is missing or out of date, oldest
+    first. Looks from the first month ever reported through `score_date`, so a
+    headline that jumps several months does not leave a gap. With no recorded
+    history, only `score_date` is reported: never the whole back catalogue.
+    """
+    recorded = state.get("months", {})
+    start = pd.Timestamp(f"{min(recorded)}-01") if recorded else score_date
+    scores = scored.loc[start:score_date, "vulnerability_score"].dropna()
+    provisional = scored.get("is_provisional", pd.Series(False, index=scored.index))
+    return [date for date in scores.index
+            if needs_upload(state, month_key(date), bool(provisional.loc[date]))]

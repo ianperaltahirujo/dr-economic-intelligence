@@ -93,7 +93,7 @@ Two delivery tracks run alongside the main workbook:
 
 **Weekly Reports** (`Economic Intelligence/Output/Weekly Reports/`) - every run writes a new dated file (`vulnerability_report_weekly_YYYY-MM-DD.xlsx`) headlined by the current month's projected score. These accumulate and are never deleted; they form a permanent audit trail of each Monday's reading.
 
-**Monthly Reports** (`Economic Intelligence/Output/Monthly Reports/`) - once a month has full 12/12 indicator coverage, a single finalized file (`vulnerability_report_YYYY-MM.xlsx`) is written. It is only rewritten if the month is new or its provisional status changes, for example, when the BCRD finally publishes tourism data that was previously filled. State is tracked in `data/state/monthly_reports_state.json`. The *Avance Estimado* disclosure stays intact in both Excel and on the website whenever a component is filled.
+**Monthly Reports** (`Economic Intelligence/Output/Monthly Reports/`) - once a month has full 12/12 indicator coverage, a single finalized file (`vulnerability_report_YYYY-MM.xlsx`) is written. It is only rewritten if the month is new or its provisional status changes. If the latest complete month moves forward by several months at once, the skipped months are written too, for example, when the BCRD finally publishes tourism data that was previously filled. State is tracked in `data/state/monthly_reports_state.json`. The *Avance Estimado* disclosure stays intact in both Excel and on the website whenever a component is filled.
 
 ### Summary email (Outlook)
 

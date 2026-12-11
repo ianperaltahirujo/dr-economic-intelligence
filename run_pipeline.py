@@ -29,6 +29,8 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
+
 # -- Config ------------------------------------------------------------------
 
 BCRD_DATA_DIR   = "data/raw"
@@ -288,40 +290,52 @@ def step_write_weekly_report(results: dict) -> Path | None:
     return write_workbook(results, path=path, headline=headline)
 
 
-def step_write_monthly_report(results: dict) -> Path | None:
-    """
-    Write the finalized Monthly Report for the most recently confirmed
-    month, only if it's new or its is_provisional status changed since the
-    last time one was written (e.g. tourism_daily_spend_usd's real value
-    finally arrived for that month, correcting the score). State is
-    tracked in data/state/monthly_reports_state.json.
+def results_as_of(results: dict, month: pd.Timestamp) -> dict:
+    """The pipeline results as they stand for one confirmed month, for its report."""
+    from pipeline.build_vulnerability import build_alerts
 
-    Returns None (no error) if the current confirmed month's report is
-    already up to date.
+    view = dict(results)
+    view.pop("current_month_estimate", None)
+    for key in ("merged", "scored", "gas", "tourism_spend", "tourism_fiscal", "debt_detail"):
+        df = results.get(key)
+        if df is not None and not df.empty:
+            view[key] = df.loc[:month]
+    view["score_date"] = month
+    view["current_score"] = view["scored"].loc[month, "vulnerability_score"]
+    view["alerts"] = build_alerts(view["scored"], month)
+    return view
+
+
+def step_write_monthly_reports(results: dict) -> list:
+    """
+    Write a finalized Monthly Report for every confirmed month that is missing
+    one or whose is_provisional status changed since it was written (e.g.
+    tourism_daily_spend_usd's real value finally arrived, correcting the
+    score). State is tracked in data/state/monthly_reports_state.json.
+
+    Returns [(path, month, is_provisional)]. The caller records a month only
+    after its upload succeeds, so a failed upload is retried next run.
     """
     from pipeline.write_excel import write_workbook
-    from pipeline.monthly_report_state import month_key, load_state, needs_upload, record_upload
+    from pipeline.monthly_report_state import month_key, load_state, months_needing_report
 
     score_date = results.get("score_date")
     scored = results.get("scored")
     if score_date is None or scored is None:
-        return None
+        return []
 
-    is_provisional = False
-    if "is_provisional" in scored.columns and score_date in scored.index:
-        is_provisional = bool(scored.loc[score_date, "is_provisional"])
+    pending = months_needing_report(load_state(), scored, score_date)
+    if not pending:
+        print("  Monthly reports already up to date -- skipping.")
 
-    month = month_key(score_date)
-    state = load_state()
-    if not needs_upload(state, month, is_provisional):
-        print(f"  Monthly report for {month} already up to date -- skipping.")
-        return None
-
-    path = f"data/output/vulnerability_report_{month}.xlsx"
-    output_path = write_workbook(results, path=path)
-    record_upload(state, month, is_provisional)
-    print(f"  Monthly report for {month} written (is_provisional={is_provisional}).")
-    return output_path
+    written = []
+    for date in pending:
+        month = month_key(date)
+        is_provisional = bool(scored.loc[date, "is_provisional"]) if "is_provisional" in scored.columns else False
+        path = write_workbook(results_as_of(results, date), path=f"data/output/vulnerability_report_{month}.xlsx")
+        print(f"  Monthly report for {month} written (is_provisional={is_provisional}).")
+        written.append((path, month, is_provisional))
+    return written
 
 
 def step_upload_onedrive(filepath: Path, subfolder: str) -> bool:
@@ -528,9 +542,10 @@ def main() -> int:
             print(f"\n  ERROR writing/uploading weekly report: {e}")
 
         try:
-            monthly_path = step_write_monthly_report(results)
-            if monthly_path:
-                step_upload_onedrive(monthly_path, subfolder="Monthly Reports")
+            from pipeline.monthly_report_state import load_state, record_upload
+            for monthly_path, month, is_provisional in step_write_monthly_reports(results):
+                if step_upload_onedrive(monthly_path, subfolder="Monthly Reports"):
+                    record_upload(load_state(), month, is_provisional)
         except Exception as e:
             print(f"\n  ERROR writing/uploading monthly report: {e}")
 
