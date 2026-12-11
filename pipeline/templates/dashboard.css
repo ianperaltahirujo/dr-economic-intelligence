@@ -1,8 +1,8 @@
 /* Styles for the generated dashboard. write_html.py inlines this file into docs/index.html. */
-@font-face { font-family: Haffer; font-weight: 400; src: url('fonts/Haffer-Regular.ttf'); font-display: swap; }
-@font-face { font-family: Haffer; font-weight: 700; src: url('fonts/Haffer-TRIAL-Bold.otf'); font-display: swap; }
-@font-face { font-family: Reckless; font-weight: 400; src: url('fonts/Reckless-Regular.otf'); font-display: swap; }
-@font-face { font-family: Reckless; font-weight: 700; src: url('fonts/RecklessStandardM-TRIAL-Bold.otf'); font-display: swap; }
+@font-face { font-family: Haffer; font-weight: 400; src: url('fonts/Haffer-Regular.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Haffer; font-weight: 700; src: url('fonts/Haffer-TRIAL-Bold.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Reckless; font-weight: 400; src: url('fonts/Reckless-Regular.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: Reckless; font-weight: 700; src: url('fonts/RecklessStandardM-TRIAL-Bold.woff2') format('woff2'); font-display: swap; }
 
 :root {
     --paper: #FFFFFF; --sheet: #F3F5F8; --ink: #10202E; --muted: #4F5E6C; --rule: #D8E0E6; --rule-strong: #10202E;
