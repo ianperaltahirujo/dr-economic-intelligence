@@ -24,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5.6.0
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -47,7 +47,6 @@ jobs:
           ONEDRIVE_OWNER_UPN:   ${{ secrets.ONEDRIVE_OWNER_UPN }}
           ONEDRIVE_FOLDER_PATH: "Economic Intelligence/Output"
           EMAIL_SENDER_UPN:     ${{ secrets.EMAIL_SENDER_UPN }}
-          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
         run: |
           if [ "${{ github.event.inputs.skip_download }}" = "true" ]; then
             python run_pipeline.py --skip-download --skip-email
@@ -90,7 +89,7 @@ jobs:
 
       - name: Upload Excel workbook as artifact
         if: always()
-        uses: actions/upload-artifact@v4.6.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: vulnerability-report-${{ github.run_id }}
           path: data/output/vulnerability_report.xlsx
