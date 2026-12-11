@@ -487,6 +487,13 @@ def main() -> int:
         print(f"\n  WARNING: Context indicators failed: {e}")
         traceback.print_exc()
 
+    try:
+        from pipeline.freshness import write_report
+        for line in write_report(results):
+            print(f"  STALE: {line}")
+    except Exception as e:
+        print(f"\n  WARNING: Stale-data check failed: {e}")
+
     # -- Step 4: Write Excel
     _step(step_n, total_steps, "Writing Excel workbook")
     step_n += 1

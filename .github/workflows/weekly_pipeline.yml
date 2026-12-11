@@ -78,6 +78,15 @@ jobs:
           EMAIL_SENDER_UPN:    ${{ secrets.EMAIL_SENDER_UPN }}
         run: python -m pipeline.send_weekly_email
 
+      - name: Warn about stale data
+        env:
+          AZURE_TENANT_ID:     ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID:     ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          EMAIL_SENDER_UPN:    ${{ secrets.EMAIL_SENDER_UPN }}
+          GH_RUN_URL:          "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: python -m pipeline.freshness
+
       - name: Upload Excel workbook as artifact
         if: always()
         uses: actions/upload-artifact@v4.6.2
