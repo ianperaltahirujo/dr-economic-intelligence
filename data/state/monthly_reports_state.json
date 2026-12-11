@@ -1,12 +1,32 @@
 {
   "months": {
     "2026-05": {
-      "is_provisional": true,
-      "uploaded_at": "2026-06-24 14:24:17"
+      "is_provisional": false,
+      "uploaded_at": "2026-12-11 00:59:16"
     },
     "2026-06": {
+      "is_provisional": false,
+      "uploaded_at": "2026-12-11 00:59:17"
+    },
+    "2026-07": {
+      "is_provisional": false,
+      "uploaded_at": "2026-12-11 00:59:18"
+    },
+    "2026-08": {
+      "is_provisional": false,
+      "uploaded_at": "2026-12-11 00:59:19"
+    },
+    "2026-09": {
+      "is_provisional": false,
+      "uploaded_at": "2026-12-11 00:59:20"
+    },
+    "2026-10": {
       "is_provisional": true,
-      "uploaded_at": "2026-07-20 15:01:27"
+      "uploaded_at": "2026-12-11 00:59:21"
+    },
+    "2026-11": {
+      "is_provisional": true,
+      "uploaded_at": "2026-12-11 00:59:22"
     }
   }
 }
