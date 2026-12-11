@@ -134,7 +134,7 @@ All delivery steps - OneDrive uploads and email - are best-effort: failures are 
 
 ## Automation
 
-`.github/workflows/weekly_pipeline.yml` runs every Monday at 11:17 UTC (7:17 AM Santo Domingo time). It downloads fresh source files, scores, writes the Excel and HTML outputs, commits the regenerated `docs/index.html` back to the repo, uploads to OneDrive, and sends the summary email. `workflow_dispatch` is available for manual runs with an optional `skip_download` input. Each run also uploads the Excel workbook as a GitHub Actions artifact retained for 90 days, independent of OneDrive delivery.
+`.github/workflows/weekly_pipeline.yml` is scheduled for Mondays at 01:17 UTC (Sunday 9:17 PM Santo Domingo time), early enough that GitHub's usual delay still lands it by Monday morning. It downloads fresh source files, scores, writes the Excel and HTML outputs, commits the regenerated `docs/index.html` back to the repo, uploads to OneDrive, and sends the summary email. `workflow_dispatch` is available for manual runs with an optional `skip_download` input. Each run also uploads the Excel workbook as a GitHub Actions artifact retained for 90 days, independent of OneDrive delivery.
 
 **Stale-data warning.** A run can succeed while a source has quietly stopped updating. `pipeline/freshness.py` compares each indicator and the latest complete month against their normal publication lag and, if anything is overdue, emails the maintainer. It never changes the score.
 

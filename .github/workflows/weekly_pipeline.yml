@@ -2,8 +2,9 @@ name: DR Economic Intelligence Pipeline
 
 on:
   schedule:
-    # Every Monday at 11:17 UTC (7:17 AM Santo Domingo time); off the hour and early, since GitHub delays scheduled runs by hours
-    - cron: '17 11 * * 1'
+    # Mondays at 01:17 UTC (Sunday 9:17 PM Santo Domingo time). GitHub has been starting
+    # scheduled runs 6 to 13 hours late, so this still lands by Monday morning.
+    - cron: '17 1 * * 1'
   workflow_dispatch:
     # Allow manual trigger from GitHub Actions tab
     inputs:
