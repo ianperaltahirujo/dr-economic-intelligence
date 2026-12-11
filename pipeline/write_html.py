@@ -178,13 +178,33 @@ def generate_briefing(results: dict, scored: pd.DataFrame) -> str:
                 drivers.append(f"la confianza del consumidor estadounidense cayó a <strong>{val:.1f} puntos</strong>, anticipando posible reducción en el turismo hacia la región")
             elif col == "reserves_usd_mm":
                 drivers.append(f"las reservas internacionales se situaron en <strong>USD {val:,.0f} millones</strong>, por debajo de niveles óptimos")
+            elif col == "imae_index":
+                drivers.append(f"la actividad económica (IMAE) se ubicó en <strong>{val:.1f} puntos</strong>, por debajo de su tendencia reciente")
+            elif col == "sb_solvencia_pct":
+                drivers.append(f"la solvencia bancaria bajó a <strong>{val:.2f}%</strong>, por debajo de su promedio reciente")
+            elif col == "sb_tasa_activa_pct":
+                drivers.append(f"la tasa activa se ubicó en <strong>{val:.2f}%</strong>, por encima de su promedio reciente")
+            elif col == "gas_premium_dop":
+                drivers.append(f"la gasolina premium se ubicó en <strong>{val:.1f} DOP por galón</strong>, con un nivel o cambio fuera de lo habitual")
+            elif col == "tourism_daily_spend_usd":
+                drivers.append(f"el gasto diario por turista se ubicó en <strong>USD {val:.1f}</strong>, por debajo de su promedio reciente")
+            else:
+                drivers.append(f"{INDICATOR_LABELS.get(col, col)} está en alerta (valor: <strong>{val:.2f}</strong>)")
 
+    flagged = set(alerts["indicator"]) if not alerts.empty else set()
     if drivers:
         paragraphs.append("Los principales factores que explican este resultado son: " + "; ".join(drivers) + ".")
+    elif flagged:
+        noun = "indicador se mantiene" if len(flagged) == 1 else "indicadores se mantienen"
+        paragraphs.append(f"Ningún indicador está en alerta en este período, aunque {len(flagged)} {noun} en vigilancia.")
     else:
         paragraphs.append("No se identificaron indicadores fuera de sus rangos históricos normales durante este período. La economía dominicana muestra resiliencia ante el entorno internacional.")
 
-    recent = scored[list(VULNERABILITY_COMPONENTS.keys())].dropna(how="all").tail(1)
+    # Same month as the score and the table, and never an indicator that is flagged.
+    if score_date in scored.index:
+        recent = scored.loc[[score_date], [c for c in VULNERABILITY_COMPONENTS if c in scored.columns and c not in flagged]]
+    else:
+        recent = pd.DataFrame()
     if not recent.empty:
         context_parts = []
         if "remesas_usd_mm" in recent.columns and pd.notna(recent["remesas_usd_mm"].iloc[0]):
@@ -258,7 +278,7 @@ def _renormalized_estimate(row: pd.Series) -> tuple[float, float, int] | None:
     return score, total_weight_available, n_available
 
 
-def build_chart_data(scored: pd.DataFrame) -> str:
+def build_chart_data(scored: pd.DataFrame, current_estimate: dict = None) -> str:
     """
     Build the history-chart series in a single chronological pass, so the
     line is never torn open by a month that merely lacks ONE indicator.
@@ -281,6 +301,10 @@ def build_chart_data(scored: pd.DataFrame) -> str:
     Oct 2025 each erased an otherwise-11-of-12 month. Estimates here stay
     display-only: never written to vulnerability_score, never fed to any
     other output, always labeled with their real coverage count.
+
+    The in-progress month is the exception: when `current_estimate` is given,
+    its point shows the headline's own estimate so the two never disagree, and
+    its coverage count is the number of indicators with data for that month.
     """
     scored = scored.sort_index()
     has_score_col = "vulnerability_score" in scored.columns
@@ -338,7 +362,27 @@ def build_chart_data(scored: pd.DataFrame) -> str:
         coverage_n.append(n_available)
         point_alpha.append(round(alpha, 2))
 
+    current = None
+    if current_estimate is not None:
+        date = current_estimate["date"]
+        label = f"{MONTHS_ES[date.month].capitalize()} {date.year}"
+        v = round(float(current_estimate["averaged_score"]), 1)
+        color = ("rgba(206,17,38,0.8)" if v >= HIGH_STRESS_THRESHOLD else
+                 "rgba(0,45,98,0.6)" if v >= MODERATE_STRESS_THRESHOLD else "rgba(0,45,98,0.3)")
+        point = (v, color, False, True, current_estimate["components_real"], MAX_ALPHA)
+        series = (values, colors, provisional, estimated, coverage_n, point_alpha)
+        if label not in labels:
+            current = len(labels)
+            labels.append(label)
+            for column, item in zip(series, point):
+                column.append(item)
+        elif estimated[labels.index(label)]:   # a confirmed score is never replaced
+            current = labels.index(label)
+            for column, item in zip(series, point):
+                column[current] = item
+
     return json.dumps({
+        "current": current,
         "labels": labels,
         "values": values,
         "colors": colors,
@@ -375,8 +419,13 @@ def _sparkline(df, col: str, label: str, n: int = 24) -> str:
             f'<polyline points="{path}"/><circle cx="{last_x}" cy="{last_y}" r="2.6"/></svg>')
 
 
-def _context_line(label: str, value: str, spark: str = "") -> str:
-    return f'<div class="line"><span>{label}</span><span class="val">{value}</span>{spark}</div>'
+def _month_year(date) -> str:
+    return f"{MONTHS_ES[date.month].lower()} {date.year}"
+
+
+def _context_line(label: str, value: str, spark: str = "", when: str = "") -> str:
+    dated = f"<small>{when}</small>" if when else ""
+    return f'<div class="line"><span>{label}{dated}</span><span class="val">{value}</span>{spark}</div>'
 
 
 def _context_group(title: str, lines: list, stats: list, desc: str) -> str:
@@ -403,8 +452,8 @@ def build_context_cards(results: dict) -> str:
             prem_12m   = recent_gas["gas_premium_dop"].tail(12).mean()
             groups.append(_context_group(
                 "Precios Combustibles (DOP)",
-                [_context_line("Gasolina Premium", f"{val_prem:.1f}", _sparkline(gas, "gas_premium_dop", "Gasolina Premium")),
-                 _context_line("Gasolina Regular", f"{val_reg:.1f}", _sparkline(gas, "gas_regular_dop", "Gasolina Regular"))],
+                [_context_line("Gasolina Premium", f"{val_prem:.1f}", _sparkline(gas, "gas_premium_dop", "Gasolina Premium"), when=_month_year(recent_gas.index[-1])),
+                 _context_line("Gasolina Regular", f"{val_reg:.1f}", _sparkline(gas, "gas_regular_dop", "Gasolina Regular"), when=_month_year(recent_gas.index[-1]))],
                 [("Var. mes anterior (Premium)", f"{prem_delta:+.1f} DOP"),
                  ("Var. mes anterior (Regular)", f"{reg_delta:+.1f} DOP"),
                  ("Promedio 12 meses (Premium)", f"{prem_12m:.1f} DOP")],
@@ -420,8 +469,8 @@ def build_context_cards(results: dict) -> str:
             val_pct_gdp = recent_debt["debt_total_pct_gdp"].iloc[-1] * 100
             groups.append(_context_group(
                 "Deuda Pública Consolidada",
-                [_context_line("Total (USD mm)", f"${val_total:,.0f}M", _sparkline(debt, "debt_total_usd_mm", "deuda total", n=20)),
-                 _context_line("Deuda Externa (USD mm)", f"${val_ext:,.0f}M", _sparkline(debt, "debt_external_usd_mm", "deuda externa", n=20))],
+                [_context_line("Total (USD mm)", f"${val_total:,.0f}M", _sparkline(debt, "debt_total_usd_mm", "deuda total", n=20), when=f"a {_month_year(recent_debt.index[-1])}"),
+                 _context_line("Deuda Externa (USD mm)", f"${val_ext:,.0f}M", _sparkline(debt, "debt_external_usd_mm", "deuda externa", n=20), when=f"a {_month_year(recent_debt.index[-1])}")],
                 [("Deuda Interna Neta", f"${val_int:,.0f}M"), ("Como % del PIB", f"{val_pct_gdp:.1f}%")],
                 "Deuda consolidada del sector público dominicano. La deuda externa representa el principal componente y genera exposición al riesgo cambiario. Fuente: BCRD (trimestral)."))
 
@@ -433,14 +482,17 @@ def build_context_cards(results: dict) -> str:
             if not recent_spend.empty:
                 val_spend   = recent_spend["tourism_daily_spend_usd"].iloc[-1]
                 spend_delta = val_spend - recent_spend["tourism_daily_spend_usd"].iloc[-2] if len(recent_spend) >= 2 else 0
-                lines.append(_context_line("Gasto Diario Promedio", f"${val_spend:.1f} USD"))
+                end = recent_spend.index[-1]
+                spend_when = f"promedio {end.year}" + ("" if end.month == 12 else f", hasta {MONTHS_ES[end.month].lower()}")
+                lines.append(_context_line("Gasto Diario Promedio", f"${val_spend:.1f} USD", when=spend_when))
                 stats.append(("Var. periodo anterior (Gasto USD)", f"{spend_delta:+.1f} USD"))
         if not tourism_fiscal.empty:
             recent_fisc = tourism_fiscal.dropna(subset=["tourism_fiscal_rdm"]).tail(13)
             if not recent_fisc.empty:
                 val_fisc = recent_fisc["tourism_fiscal_rdm"].iloc[-1]
                 fisc_12m = recent_fisc["tourism_fiscal_rdm"].tail(12).mean()
-                lines.append(_context_line("Recaudación Fiscal", f"DOP {val_fisc:,.0f}M"))
+                lines.append(_context_line("Recaudación Fiscal", f"DOP {val_fisc:,.0f}M",
+                                           when=f"a {_month_year(recent_fisc.index[-1])}"))
                 stats.append(("Promedio 12 meses (Recaudación)", f"DOP {fisc_12m:,.0f}M"))
         if lines:
             groups.append(_context_group(
@@ -605,6 +657,7 @@ def build_html(results: dict) -> str:
         score_history = scored["vulnerability_score"].dropna().tail(2)
         if len(score_history) >= 2:
             delta = score - score_history.iloc[-2]
+            compare_label = f"vs {MONTHS_ES[score_history.index[-2].month]}"
 
     if delta is None:
         trend_class, trend_text = "trend-neutral", "Dato base"
@@ -631,7 +684,7 @@ def build_html(results: dict) -> str:
                      if confirmed_date is not None else "")
 
     briefing      = generate_briefing(results, scored)
-    chart_data    = build_chart_data(scored).replace("<", "\\u003c")
+    chart_data    = build_chart_data(scored, current_estimate).replace("<", "\\u003c")
     context_cards = build_context_cards(results)
     rows          = build_indicator_cards(scored, score_date=confirmed_date)
 
@@ -672,8 +725,8 @@ def build_html(results: dict) -> str:
     else:
         table_when += "."
 
-    estimate_gap = (" La cifra del gráfico para el mes en curso puede diferir de la portada: "
-                    "la portada promedia las lecturas semanales." if current_estimate is not None else "")
+    estimate_gap = (" El punto del mes en curso es la misma estimación de la portada."
+                    if current_estimate is not None else "")
 
     hot = ' class="hot"' if stress_n else ""
     tally = "".join(

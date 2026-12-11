@@ -104,6 +104,7 @@
         function band(v) { return v >= HIGH ? 'Alerta' : (v >= MODERATE ? 'Moderado' : 'Normal'); }
         function kind(i) { return C.estimated[i] ? 'est' : (C.provisional[i] ? 'prov' : 'ok'); }
         function note(i) {
+            if (i === C.current) return 'Estimación del mes en curso, ' + C.coverageN[i] + ' de ' + FULL + ' indicadores con dato del mes';
             if (C.estimated[i]) return 'Índice estimado, ' + C.coverageN[i] + ' de ' + FULL + ' indicadores';
             if (C.provisional[i]) return 'Avance Estimado';
             return 'Cifra completa, ' + FULL + ' de ' + FULL;
@@ -174,6 +175,7 @@
                             callbacks: {
                                 label: function (t) {
                                     var i = t.dataIndex + offset, v = t.parsed.y;
+                                    if (i === C.current) return 'Estimación del mes en curso: ' + v + ' / 100';
                                     if (C.estimated[i]) return 'Índice estimado: ' + v + ' / 100 (' + C.coverageN[i] + ' de ' + FULL + ' indicadores)';
                                     if (C.provisional[i]) return 'Índice: ' + v + ' / 100 (Avance Estimado)';
                                     return 'Índice: ' + v + ' / 100';

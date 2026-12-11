@@ -207,13 +207,16 @@ def load_debt_all(path: str = None, monthly: bool = True) -> pd.DataFrame:
     df = usd.join(pct, how="outer") if not usd.empty and not pct.empty else (usd if not usd.empty else pct)
     df = df.sort_index()
 
-    latest = df.index.max()
+    # The %PIB sheet can carry a GDP-only column for a quarter with no debt yet.
+    # Ending there would present the previous quarter's debt as newer than it is.
+    with_debt = df["debt_total_usd_mm"].dropna() if "debt_total_usd_mm" in df.columns else df
+    latest = with_debt.index.max()
     earliest = df.index.min()
 
     if monthly:
         today_floor = pd.Timestamp.today().to_period("M").to_timestamp()
         monthly_idx = pd.date_range(start=earliest, end=min(latest, today_floor), freq="MS")
-        df = df.reindex(monthly_idx).ffill()
+        df = df[df.index <= latest].reindex(monthly_idx).ffill()
         df.index.name = "date"
 
     print(f"  Debt data: {len(df)} {'months' if monthly else 'quarters'} "
