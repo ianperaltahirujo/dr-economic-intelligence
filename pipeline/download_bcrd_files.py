@@ -38,10 +38,6 @@ BCRD_FILES = {
         "https://cdn.bancentral.gov.do/documents/estadisticas/"
         "precios/documents/ipc_base_2019-2020.xls"
     ),
-    "lleg_total.xls": (
-        "https://cdn.bancentral.gov.do/documents/estadisticas/"
-        "sector-turismo/documents/lleg_total.xls"
-    ),
     "reservas_internacionales.xlsx": (
         "https://cdn.bancentral.gov.do/documents/estadisticas/"
         "sector-externo/documents/reservas_internacionales.xlsx"

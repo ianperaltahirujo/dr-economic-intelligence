@@ -4,7 +4,7 @@ Parses BCRD Excel files into clean, monthly pandas DataFrames.
 Each function returns a DataFrame with a DatetimeIndex and one or more value columns.
 
 Usage:
-    from pipeline.ingest_bcrd import load_remesas, load_imae, load_exchange_rate, load_ipc, load_tourism_air
+    from pipeline.ingest_bcrd import load_remesas, load_imae, load_exchange_rate, load_ipc
 """
 
 import pandas as pd
@@ -257,51 +257,6 @@ def load_ipc(path: str) -> pd.DataFrame:
     return df
 
 
-def load_tourism_air(path: str) -> pd.DataFrame:
-    """
-    Parse Llegada total de pasajeros no residentes via aerea (lleg_total.xls).
-
-    Returns:
-        DataFrame with DatetimeIndex, column 'tourist_arrivals_air' (monthly count)
-    """
-    raw = pd.read_excel(path, sheet_name='No Residentes 78 - 26', header=None)
-
-    records = []
-    current_year = None
-
-    for idx, row in raw.iterrows():
-        cell_0 = row.iloc[0]
-
-        if pd.notna(cell_0):
-            try:
-                year_val = int(float(str(cell_0).strip()))
-                if 1970 <= year_val <= 2030:
-                    current_year = year_val
-                    continue
-            except (ValueError, OverflowError):
-                pass
-
-        month_name = str(cell_0).strip() if pd.notna(cell_0) else ''
-        month_num = MONTH_MAP_LONG.get(month_name)
-
-        if month_num is None or current_year is None:
-            continue
-
-        value = row.iloc[1]
-        if pd.isna(value):
-            continue
-
-        try:
-            date = pd.Timestamp(year=current_year, month=month_num, day=1)
-            records.append({'date': date, 'tourist_arrivals_air': float(value)})
-        except (ValueError, OverflowError):
-            continue
-
-    df = pd.DataFrame(records).set_index('date').sort_index()
-    df = df[~df.index.duplicated(keep='last')]
-    return df
-
-
 def load_reserves(path: str) -> pd.DataFrame:
     """
     Parse Reservas Internacionales del Banco Central (reservas_internacionales.xlsx).
@@ -374,7 +329,6 @@ def load_all(path_or_dir: str = 'data/raw') -> pd.DataFrame:
         'imae':        ('imae_2018.xlsx',                load_imae),
         'exchange':    ('TASA_DOLAR_REFERENCIA_MC.xlsx', load_exchange_rate),
         'ipc':         ('ipc_base_2019-2020.xls',        load_ipc),
-        'tourism_air': ('lleg_total.xls',                load_tourism_air),
         'reserves':    ('reservas_internacionales.xlsx', load_reserves),
     }
 
